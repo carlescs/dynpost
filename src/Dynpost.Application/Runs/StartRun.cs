@@ -119,10 +119,24 @@ public sealed class StartRun(
     public async Task<Result<StartedRunDto>> ExecuteAsync(string path, bool confirmLarge, CancellationToken cancellationToken = default)
     {
         var root = current.RequireRoot();
+        return root.IsSuccess ? await ExecuteAsync(root.Value, path, confirmLarge, cancellationToken) : root.Error!;
+    }
+
+    /// <summary>
+    /// Starts a run of a plan of the workspace at <paramref name="workspaceRoot"/>, open or not (a
+    /// scheduled run), with that workspace's selected environment when the plan lists none.
+    /// </summary>
+    public async Task<Result<StartedRunDto>> ExecuteAsync(
+        string workspaceRoot,
+        string path,
+        bool confirmLarge,
+        CancellationToken cancellationToken = default)
+    {
+        Result<string> root = workspaceRoot;
         var planPath = RunPlanPaths.Parse(path);
-        if (!root.IsSuccess || !planPath.IsSuccess)
+        if (!planPath.IsSuccess)
         {
-            return root.IsSuccess ? planPath.Error! : root.Error!;
+            return planPath.Error!;
         }
 
         using var reservation = registry.TryReserve(root.Value, planPath.Value.Value);
@@ -243,7 +257,7 @@ public sealed class StartRun(
         var environments = new Dictionary<string, ActiveVariables>(StringComparer.Ordinal);
         foreach (var environmentPath in plan.EnvironmentList.DistinctBy(e => e.Value))
         {
-            var loaded = await environment.LoadAsync(environmentPath.FileName, cancellationToken);
+            var loaded = await environment.LoadInAsync(root.Value, environmentPath.FileName, cancellationToken);
             if (!loaded.IsSuccess)
             {
                 return loaded.Error!.Code == ErrorCodes.NotFound
@@ -257,7 +271,7 @@ public sealed class StartRun(
         var selected = ActiveVariables.None;
         if (environments.Count == 0)
         {
-            var loaded = await environment.LoadAsync(cancellationToken);
+            var loaded = await environment.LoadInAsync(root.Value, cancellationToken);
             if (!loaded.IsSuccess)
             {
                 return loaded.Error!;

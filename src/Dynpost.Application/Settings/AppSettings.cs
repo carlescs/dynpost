@@ -23,6 +23,10 @@ namespace Dynpost.Application.Settings;
 /// is <c>false</c>. Read when the window opens, so a change applies the next time the app starts.
 /// </param>
 /// <param name="Tray">Whether the window hides to the system tray; <c>null</c> is <see cref="TraySettings.Default"/> (never).</param>
+/// <param name="ScheduledWorkspaces">
+/// The workspace folders with run schedules, whose plans run in the background whichever
+/// workspace is open; <c>null</c> when there are none.
+/// </param>
 public sealed record AppSettings(
     string? LastWorkspacePath = null,
     string? Theme = null,
@@ -32,7 +36,8 @@ public sealed record AppSettings(
     McpSettings? Mcp = null,
     SecretSettings? Secrets = null,
     bool? NativeTitleBar = null,
-    TraySettings? Tray = null)
+    TraySettings? Tray = null,
+    IReadOnlyList<string>? ScheduledWorkspaces = null)
 {
     public static AppSettings Default { get; } = new();
 }

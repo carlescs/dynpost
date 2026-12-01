@@ -44,9 +44,12 @@ internal sealed class HostEvents
     public Task RunScheduledAsync(ScheduledRunNotice notice) =>
         SendAsync(BridgeEventTypes.RunScheduled, notice);
 
-    /// <summary>The user asked, outside the UI, to see a run of the plan at <paramref name="planPath"/>.</summary>
-    public Task RunOpenAsync(string planPath, string runId) =>
-        SendAsync(BridgeEventTypes.RunOpen, new RunStartedEvent(planPath, runId));
+    /// <summary>
+    /// The user asked, outside the UI, to see a run of the plan at <paramref name="planPath"/> of the
+    /// workspace at <paramref name="root"/>.
+    /// </summary>
+    public Task RunOpenAsync(string root, string planPath, string runId) =>
+        SendAsync(BridgeEventTypes.RunOpen, new RunOpenEvent(root, planPath, runId));
 
     /// <summary>Something outside the UI asked it to open a workspace file in a tab.</summary>
     public Task OpenRequestedAsync(WorkspaceItemDto item) =>

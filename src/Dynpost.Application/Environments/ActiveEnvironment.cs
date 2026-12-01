@@ -91,13 +91,15 @@ public sealed class ActiveEnvironment(
     /// apply; without a workspace there are none. An environment that can't be read
     /// or whose variables refer to each other in a loop is an error.
     /// </summary>
-    public async Task<Result<ActiveVariables>> LoadAsync(CancellationToken cancellationToken = default)
-    {
-        if (current.Root is not { } root)
-        {
-            return ActiveVariables.None;
-        }
+    public async Task<Result<ActiveVariables>> LoadAsync(CancellationToken cancellationToken = default) =>
+        current.Root is { } root ? await LoadInAsync(root, cancellationToken) : ActiveVariables.None;
 
+    /// <summary>
+    /// The variables of the selected environment of the workspace at <paramref name="root"/>, open
+    /// or not, resolved like <see cref="LoadAsync(CancellationToken)"/>.
+    /// </summary>
+    public async Task<Result<ActiveVariables>> LoadInAsync(string root, CancellationToken cancellationToken = default)
+    {
         var id = (await state.LoadAsync(root, cancellationToken)).ActiveEnvironment;
         if (id is null || !EnvironmentMapper.IsValidId(id) || !store.Exists(root, id))
         {
@@ -123,11 +125,13 @@ public sealed class ActiveEnvironment(
     public async Task<Result<ActiveVariables>> LoadAsync(string id, CancellationToken cancellationToken = default)
     {
         var root = current.RequireRoot();
-        if (!root.IsSuccess)
-        {
-            return root.Error!;
-        }
+        return root.IsSuccess ? await LoadInAsync(root.Value, id, cancellationToken) : root.Error!;
+    }
 
+    /// <summary>The variables of the environment file <paramref name="id"/> of the workspace at <paramref name="workspaceRoot"/>.</summary>
+    public async Task<Result<ActiveVariables>> LoadInAsync(string workspaceRoot, string id, CancellationToken cancellationToken = default)
+    {
+        Result<string> root = workspaceRoot;
         if (!EnvironmentMapper.IsValidId(id))
         {
             return EnvironmentMapper.InvalidId(id);

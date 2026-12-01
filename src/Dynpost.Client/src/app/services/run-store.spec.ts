@@ -492,6 +492,8 @@ describe('RunStore', () => {
 
   describe('scheduled runs', () => {
     const notice = (patch: Partial<ScheduledRunNotice> = {}): ScheduledRunNotice => ({
+      root: '/r',
+      workspace: 'r',
       path: 'a.run.yaml',
       planName: 'A',
       runId: 'sched',
@@ -509,7 +511,7 @@ describe('RunStore', () => {
       await store.scheduled(notice());
 
       const [shown] = notifications.notices();
-      expect(shown).toMatchObject({ tone: 'success', title: 'A passed', key: 'a.run.yaml' });
+      expect(shown).toMatchObject({ tone: 'success', title: 'A passed' });
       expect(shown.action?.label).toBe('View results');
       notifications.follow(shown);
       await vi.waitFor(() => expect(store.draft()?.run?.runId).toBe('sched'));
@@ -525,6 +527,24 @@ describe('RunStore', () => {
       const [shown] = notifications.notices();
       expect(shown.tone).toBe('error');
       expect(shown.action?.label).toBe('Open the plan');
+    });
+
+    it('names the workspace of a run of another one, and opens it to show the results', async () => {
+      const notifications = TestBed.inject(NotificationStore);
+      const openRecent = vi.spyOn(workspace, 'openRecent').mockImplementation(async (path) => {
+        workspace.workspace.set({ name: 'other', root: path } as never);
+        TestBed.tick();
+      });
+      handlers['run.progress'] = () => result({ runId: 'sched' });
+
+      await store.scheduled(notice({ root: '/other', workspace: 'other' }));
+      const [shown] = notifications.notices();
+      expect(shown.message).toBe('In other: 10 requests, 0% errors, p95 12 ms.');
+      notifications.follow(shown);
+
+      await vi.waitFor(() => expect(store.draft()?.run?.runId).toBe('sched'));
+      expect(openRecent).toHaveBeenCalledWith('/other');
+      handlers['run.progress'] = () => result();
     });
 
     it('follows a scheduled run live in the plan’s open tab', async () => {

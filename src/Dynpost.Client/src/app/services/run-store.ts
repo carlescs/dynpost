@@ -252,23 +252,44 @@ export class RunStore {
   }
 
   /**
-   * Tells the user what happened to a scheduled run, with a link to its results, and keeps an
-   * open tab of its plan in step: it follows the run as it starts and lists it once it ends.
+   * Shows a run of a plan of the workspace at `root` in the plan's tab: opens that workspace first
+   * when another one is open (asking about unsaved changes), then follows the run like
+   * `followStarted`.
+   */
+  async openRun(root: string, path: string, runId: string): Promise<void> {
+    if (this.root() !== root) {
+      await this.workspace.openRecent(root);
+      if (this.root() !== root) return;
+    }
+    await this.followStarted(path, runId);
+  }
+
+  /** Opens a plan of the workspace at `root`, opening that workspace first if another one is open. */
+  private async openPlanIn(root: string, path: string): Promise<void> {
+    if (this.root() !== root) await this.workspace.openRecent(root);
+    if (this.root() === root) await this.open(path);
+  }
+
+  /**
+   * Tells the user what happened to a scheduled run, of the open workspace or another one, with a
+   * link to its results, and keeps an open tab of its plan in step: it follows the run as it
+   * starts and lists it once it ends.
    */
   async scheduled(notice: ScheduledRunNotice): Promise<void> {
-    const { path, runId, state } = notice;
+    const { root, path, runId, state } = notice;
+    const here = root === this.root();
     const ok = state === 'completed' && notice.passed !== false;
     this.notifications.push({
-      key: path,
+      key: `${root}\n${path}`,
       tone: state === 'started' ? 'info' : ok ? 'success' : 'error',
       title: notice.title,
-      message: notice.message,
+      message: here ? notice.message : `In ${notice.workspace}: ${notice.message}`,
       action: {
         label: runId ? 'View results' : 'Open the plan',
-        run: () => void (runId ? this.followStarted(path, runId) : this.open(path)),
+        run: () => void (runId ? this.openRun(root, path, runId) : this.openPlanIn(root, path)),
       },
     });
-    const draft = this.drafts().find((d) => d.path === path);
+    const draft = here ? this.drafts().find((d) => d.path === path) : undefined;
     if (!draft || !runId) return;
     if (state === 'started') {
       if (!isRunPlanRunning(draft) && !draft.starting) await this.follow(draft.key, runId);

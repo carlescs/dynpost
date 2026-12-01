@@ -342,6 +342,12 @@ internal static class BridgeMessageTypes
     /// </summary>
     public const string RunScheduleSet = "runSchedule.set";
 
+    /// <summary>
+    /// The next runs of a schedule being edited, or why it isn't valid. Payload:
+    /// <see cref="PreviewRunSchedulePayload"/>. Result: the preview.
+    /// </summary>
+    public const string RunSchedulePreview = "runSchedule.preview";
+
     /// <summary>Reads the open workspace's git status. Payload: none. Result: git status.</summary>
     public const string GitStatus = "git.status";
 
@@ -590,7 +596,7 @@ internal static class BridgeEventTypes
 
     /// <summary>
     /// The user clicked the system notification of a scheduled run: the UI shows that run in its
-    /// plan's tab. Payload: <see cref="RunStartedEvent"/>.
+    /// plan's tab, opening its workspace first if another one is open. Payload: <see cref="RunOpenEvent"/>.
     /// </summary>
     public const string RunOpen = "run.open";
 
@@ -643,6 +649,10 @@ internal sealed record FilesChangedEvent(IReadOnlyList<string>? Paths);
 
 /// <param name="Path">The workspace path of the plan being run.</param>
 internal sealed record RunStartedEvent(string Path, string RunId);
+
+/// <param name="Root">The folder of the plan's workspace.</param>
+/// <param name="Path">The workspace path of the plan.</param>
+internal sealed record RunOpenEvent(string Root, string Path, string RunId);
 
 /// <summary>A message from the UI. <see cref="Id"/> correlates the response.</summary>
 internal sealed record BridgeRequest(string Id, string Type, JsonElement? Payload);
@@ -884,6 +894,8 @@ internal sealed record StartRunPayload(string Path, bool ConfirmLarge = false);
 internal sealed record RunIdPayload(string RunId);
 
 internal sealed record SetRunSchedulePayload(string Path, RunScheduleDto? Schedule);
+
+internal sealed record PreviewRunSchedulePayload(RunScheduleDto Schedule);
 
 internal sealed record RunIdsPayload(IReadOnlyList<string> RunIds);
 

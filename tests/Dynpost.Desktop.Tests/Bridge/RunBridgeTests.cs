@@ -78,7 +78,7 @@ public sealed class RunBridgeTests
     }
 
     [Fact]
-    public async Task Schedule_IsSavedAndReadBackWithItsNextRun()
+    public async Task Schedule_IsSavedAndReadBackWithItsNextRuns_AndPreviewed()
     {
         var schedules = Substitute.For<IRunScheduleStore>();
         IReadOnlyDictionary<string, RunSchedule> stored = new Dictionary<string, RunSchedule>();
@@ -101,6 +101,7 @@ public sealed class RunBridgeTests
             .AddSingleton(TimeProvider.System)
             .AddTransient<GetRunSchedule>()
             .AddTransient<SetRunSchedule>()
+            .AddTransient<PreviewRunSchedule>()
             .BuildServiceProvider();
         var router = BridgeHandlers.Create(services, Substitute.For<IFileDialogs>(), Substitute.For<IAppWindow>());
 
@@ -113,15 +114,18 @@ public sealed class RunBridgeTests
         var saved = await Send("runSchedule.set", new
         {
             path = "plans/smoke.run.yaml",
-            schedule = new { enabled = true, kind = "weekly", at = "09:30", days = new[] { "fri", "mon" } },
+            schedule = new { enabled = true, kind = "times", times = new[] { "09:30" }, days = new[] { "fri", "mon" } },
         });
         var read = await Send("runSchedule.get", new { path = "plans/smoke.run.yaml" });
 
         Assert.True(saved.GetProperty("ok").GetBoolean(), saved.ToString());
         var payload = read.GetProperty("payload");
-        Assert.Equal("weekly", payload.GetProperty("kind").GetString());
-        Assert.Equal("09:30", payload.GetProperty("at").GetString());
+        Assert.Equal("times", payload.GetProperty("kind").GetString());
+        Assert.Equal(["09:30"], payload.GetProperty("times").EnumerateArray().Select(t => t.GetString()));
         Assert.Equal(["mon", "fri"], payload.GetProperty("days").EnumerateArray().Select(d => d.GetString()));
-        Assert.Equal(JsonValueKind.String, payload.GetProperty("nextRun").ValueKind);
+        Assert.Equal(3, payload.GetProperty("nextRuns").GetArrayLength());
+
+        var preview = await Send("runSchedule.preview", new { schedule = new { enabled = true, kind = "cron", cron = "0 9 * * *" } });
+        Assert.Equal(3, preview.GetProperty("payload").GetProperty("nextRuns").GetArrayLength());
     }
 }

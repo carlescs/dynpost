@@ -118,7 +118,7 @@ internal static class Program
                 {
                     if (notice.RunId is { } runId)
                     {
-                        _ = events.RunOpenAsync(notice.Path, runId);
+                        _ = events.RunOpenAsync(notice.Root, notice.Path, runId);
                     }
                 });
             }
@@ -174,10 +174,11 @@ internal static class Program
             .AddSingleton<RunRegistry>()
             .AddSingleton<IRunScheduleStore, JsonRunScheduleStore>()
             .AddSingleton<StartScheduledRun>(provider =>
-                (path, cancellationToken) => provider.GetRequiredService<StartRun>().ExecuteAsync(path, confirmLarge: true, cancellationToken))
+                (root, path, cancellationToken) => provider.GetRequiredService<StartRun>().ExecuteAsync(root, path, confirmLarge: true, cancellationToken))
             .AddSingleton<RunScheduler>()
             .AddTransient<GetRunSchedule>()
             .AddTransient<SetRunSchedule>()
+            .AddTransient<PreviewRunSchedule>()
             .AddSingleton<IExternalFiles, LocalExternalFiles>()
             .AddSingleton<ICollectionImporter, CollectionImporter>()
             .AddSingleton<ICurlConverter, CurlConverter>()
