@@ -53,18 +53,62 @@ public class RunDomainTests
             histogram.Record(i);
         }
 
-        Assert.Equal(50, histogram.Percentile(50));
-        Assert.Equal(95, histogram.Percentile(95));
-        Assert.Equal(100, histogram.Percentile(100));
+        Assert.Equal(50.5, histogram.Percentile(50));
+        Assert.Equal(95.5, histogram.Percentile(95));
+        Assert.Equal(100.5, histogram.Percentile(100));
+    }
+
+    [Theory]
+    [InlineData(1100)]
+    [InlineData(5000)]
+    [InlineData(123_456)]
+    public void Histogram_KeepsLargeValuesWithinTwoPercentEitherWay(double latency)
+    {
+        var histogram = new LatencyHistogram();
+        histogram.Record(latency);
+
+        Assert.InRange(histogram.Percentile(50), latency * 0.98, latency * 1.02);
+    }
+
+    [Theory]
+    [InlineData(12.7)]
+    [InlineData(1100)]
+    [InlineData(1119)]
+    [InlineData(5000)]
+    public void Stats_KeepPercentilesBetweenMinAndMax(double latency)
+    {
+        var stats = new StatsAccumulator();
+        for (var i = 0; i < 100; i++)
+        {
+            stats.Add(latency, 200, null, 0, 0);
+        }
+
+        var snapshot = stats.Snapshot(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(latency, snapshot.Max);
+        Assert.All(
+            new[] { snapshot.Median, snapshot.P90, snapshot.P95, snapshot.P99 },
+            p => Assert.InRange(p, snapshot.Min, snapshot.Max));
     }
 
     [Fact]
-    public void Histogram_KeepsLargeValuesWithinAFewPercent()
+    public void Stats_PercentilesStayAtOrBelowTheMaxWithMixedLatencies()
     {
-        var histogram = new LatencyHistogram();
-        histogram.Record(5000);
+        var stats = new StatsAccumulator();
+        for (var i = 0; i < 95; i++)
+        {
+            stats.Add(200, 200, null, 0, 0);
+        }
 
-        Assert.InRange(histogram.Percentile(50), 5000, 5000 * 1.04);
+        for (var i = 0; i < 5; i++)
+        {
+            stats.Add(1100, 200, null, 0, 0);
+        }
+
+        var snapshot = stats.Snapshot(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(1100, snapshot.Max);
+        Assert.True(snapshot.P99 <= snapshot.Max, $"p99 {snapshot.P99} > max {snapshot.Max}");
     }
 
     [Fact]
