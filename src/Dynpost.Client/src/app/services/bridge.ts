@@ -9,7 +9,7 @@ import {
   BridgeRequestEnvelope,
   BridgeResponseEnvelope,
 } from '../models/messages';
-import { MockBackend } from './mock-backend';
+import type { MockBackend } from './mock-backend';
 
 /** The messaging API Photino injects into the webview. */
 interface PhotinoExternal {
@@ -39,12 +39,15 @@ interface Pending {
  * the host echoes in its response.
  *
  * Outside the desktop host (the `npm start` dev server) requests go to an in-memory
- * {@link MockBackend} with sample data, so the UI can still be developed in a browser.
+ * {@link MockBackend} with sample data, so the UI can still be developed in a browser. It is loaded
+ * only there, to keep it out of the desktop app's initial bundle.
  */
 @Injectable({ providedIn: 'root' })
 export class Bridge {
   private readonly external = Bridge.findHost();
-  private readonly mock = this.external ? null : new MockBackend();
+  private readonly mock: Promise<MockBackend> | null = this.external
+    ? null
+    : import('./mock-backend').then(({ MockBackend }) => new MockBackend());
   private readonly pending = new Map<string, Pending>();
   private readonly listeners = new Set<(event: BridgeEventEnvelope) => void>();
   private nextId = 1;
@@ -67,9 +70,9 @@ export class Bridge {
     };
 
     if (this.mock) {
-      return this.mock.handle(envelope).then((response) => this.unwrap(response)) as Promise<
-        BridgeMessages[K]['result']
-      >;
+      return this.mock
+        .then((mock) => mock.handle(envelope))
+        .then((response) => this.unwrap(response)) as Promise<BridgeMessages[K]['result']>;
     }
 
     return new Promise((resolve, reject) => {
