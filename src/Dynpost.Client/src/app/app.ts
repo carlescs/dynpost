@@ -10,6 +10,8 @@ import {
   faXmark,
 } from '@fortawesome/free-solid-svg-icons';
 import { DocumentTabs } from './components/document-tabs/document-tabs';
+import { Notifications } from './components/notifications/notifications';
+import { NotificationStore } from './services/notification-store';
 import { EnvironmentEditor } from './modules/environments/components/environment-editor/environment-editor';
 import { RunEditor } from './modules/runs/components/run-editor/run-editor';
 import { FolderEditor } from './modules/explorer/components/folder-editor/folder-editor';
@@ -45,6 +47,7 @@ import { Bridge } from './services/bridge';
     AppHeader,
     ActivityBar,
     Sidebar,
+    Notifications,
     DocumentTabs,
     RequestEditor,
     ConflictView,
@@ -76,6 +79,7 @@ export class App implements OnInit {
   protected readonly folders = inject(FolderSettingsStore);
   protected readonly compare = inject(CompareStore);
   protected readonly interchange = inject(InterchangeStore);
+  protected readonly notifications = inject(NotificationStore);
   private readonly updates = inject(UpdateStore);
   private readonly theme = inject(ThemeStore);
   private readonly frame = inject(WindowFrame);

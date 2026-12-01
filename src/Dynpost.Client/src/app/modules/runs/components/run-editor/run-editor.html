@@ -31,6 +31,20 @@
   }
   <button
     type="button"
+    [class]="
+      button +
+      ' border ' +
+      (scheduled()
+        ? 'border-sky-600 text-sky-700 hover:bg-sky-50'
+        : 'border-slate-300 hover:bg-slate-100')
+    "
+    [title]="scheduled() ? 'Runs on a schedule: change it' : 'Run this plan on a schedule'"
+    (click)="editSchedule()"
+  >
+    <fa-icon [icon]="faClock" /> {{ scheduled() ? 'Scheduled' : 'Schedule' }}
+  </button>
+  <button
+    type="button"
     class="flex size-7 items-center justify-center rounded text-slate-500 hover:bg-slate-200 hover:text-rose-700 disabled:opacity-50"
     title="Delete run plan"
     aria-label="Delete run plan"

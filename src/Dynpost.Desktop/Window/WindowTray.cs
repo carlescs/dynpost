@@ -97,13 +97,7 @@ internal sealed class WindowTray : ISystemTray
 
         if (_settings.ShowsIcon() && !_icon.IsShown)
         {
-            _icon.Show(_window, new TrayMenu(
-                () => Safely(Open),
-                () => Safely(() =>
-                {
-                    Open();
-                    _quitRequested();
-                })));
+            ShowIcon(_icon, _window);
         }
         else if (!_settings.ShowsIcon() && _icon.IsShown)
         {
@@ -112,6 +106,57 @@ internal sealed class WindowTray : ISystemTray
             _icon.Remove();
         }
     }
+
+    /// <summary>Shows the window again and brings it to the front, wherever it was.</summary>
+    public void ShowWindow() => OnUiThread(Open);
+
+    /// <summary>
+    /// Shows a notification from the tray icon where the platform's tray can (Windows), adding the
+    /// icon while it shows if the user keeps it off. Clicking it calls <paramref name="clicked"/>.
+    /// </summary>
+    public void Notify(string title, string text, Action clicked) => OnUiThread(() =>
+    {
+        if (_icon is null || _window is null || !IsSupported)
+        {
+            return;
+        }
+
+        var temporary = false;
+        if (!_icon.IsShown)
+        {
+            temporary = ShowIcon(_icon, _window);
+        }
+
+        var icon = _icon;
+        void Ended()
+        {
+            // Not from inside the icon's own message: queue it on the UI thread.
+            if (temporary && !_settings.ShowsIcon())
+            {
+                _ = Task.Run(() => OnUiThread(() =>
+                {
+                    if (!_settings.ShowsIcon())
+                    {
+                        icon.Remove();
+                    }
+                }));
+            }
+        }
+
+        if (!icon.Notify(title, text, () => Safely(clicked), Ended) && temporary)
+        {
+            icon.Remove();
+        }
+    });
+
+    private bool ShowIcon(TrayIcon icon, PhotinoWindow window) =>
+        icon.Show(window, new TrayMenu(
+            () => Safely(Open),
+            () => Safely(() =>
+            {
+                Open();
+                _quitRequested();
+            })));
 
     private void Hide()
     {

@@ -16,7 +16,10 @@ Initial scope: request editor, response viewer, collections, environments with
 `{{variable}}` substitution, auth helpers (Basic, Bearer, API key), local
 response history, git sync, a load runner (`Domain/Runs`, `Application/Runs`,
 `Infrastructure/Runs`, client `modules/runs`; plans are `*.run.yaml` files in
-`plans/`, results go to `.dynpost/runs/`). Out of scope: scripting/tests, functional
+`plans/`, results go to `.dynpost/runs/`; schedules (`Domain/Runs/RunSchedule.cs`) are local, in
+`.dynpost/schedules.json`, and `Application/Runs/RunScheduler.cs` starts due plans and reports a
+`run.scheduled` event, shown by the client's `NotificationStore` and, while the window isn't in
+front, by `Desktop/Window/SystemNotifications.cs`). Out of scope: scripting/tests, functional
 runners, mock servers, cloud accounts. See `README.md` for the planned workspace format.
 
 ## Stack and layout

@@ -6,6 +6,7 @@ import {
   RunPlanFileDto,
   RunResultDto,
   RunSummaryDto,
+  ScheduledRunNotice,
 } from '../models/messages';
 import { PLANS_FOLDER } from '../models/workspace';
 import { WorkspaceStore } from './workspace-store';
@@ -13,6 +14,7 @@ import { CHANGED_ON_DISK, DISCARD, Dialogs, changedOnDisk } from './dialogs';
 import { touches } from '../models/disk-changes';
 import { joinPath } from './tree-state';
 import { DateFormatStore } from './date-format-store';
+import { NotificationStore } from './notification-store';
 
 /** A run plan open in an editor tab, with the run it shows. */
 export interface RunPlanDraft {
@@ -67,6 +69,7 @@ export class RunStore {
   private readonly bridge = inject(Bridge);
   private readonly dialogs = inject(Dialogs);
   private readonly workspace = inject(WorkspaceStore);
+  private readonly notifications = inject(NotificationStore);
   private readonly root = computed(() => this.workspace.workspace()?.root ?? null);
 
   readonly plans = signal<RunPlanFileDto[]>([]);
@@ -236,15 +239,42 @@ export class RunStore {
   }
 
   /**
-   * Shows a run started outside the UI (by an AI assistant): opens its plan's tab, unless open
-   * already, and follows the run there, unless the tab is following another run.
+   * Shows a run (started outside the UI by an AI assistant, or a scheduled one): opens its plan's
+   * tab, unless open already, and follows the run there (live, or its results once it ended),
+   * unless the tab is following another run.
    */
   async followStarted(path: string, runId: string): Promise<void> {
     if (!this.drafts().some((d) => d.path === path)) await this.open(path);
     const draft = this.drafts().find((d) => d.path === path);
-    if (!draft || isRunPlanRunning(draft)) return;
+    if (!draft) return;
     this.workspace.activateTab(draft.key);
-    await this.follow(draft.key, runId);
+    if (!isRunPlanRunning(draft)) await this.follow(draft.key, runId);
+  }
+
+  /**
+   * Tells the user what happened to a scheduled run, with a link to its results, and keeps an
+   * open tab of its plan in step: it follows the run as it starts and lists it once it ends.
+   */
+  async scheduled(notice: ScheduledRunNotice): Promise<void> {
+    const { path, runId, state } = notice;
+    const ok = state === 'completed' && notice.passed !== false;
+    this.notifications.push({
+      key: path,
+      tone: state === 'started' ? 'info' : ok ? 'success' : 'error',
+      title: notice.title,
+      message: notice.message,
+      action: {
+        label: runId ? 'View results' : 'Open the plan',
+        run: () => void (runId ? this.followStarted(path, runId) : this.open(path)),
+      },
+    });
+    const draft = this.drafts().find((d) => d.path === path);
+    if (!draft || !runId) return;
+    if (state === 'started') {
+      if (!isRunPlanRunning(draft) && !draft.starting) await this.follow(draft.key, runId);
+    } else if (!this.polls.has(draft.key)) {
+      await this.loadHistory(draft.key);
+    }
   }
 
   /** Creates a plan file with a starting template in `folder` (by default the top of `plans`) and opens it. */

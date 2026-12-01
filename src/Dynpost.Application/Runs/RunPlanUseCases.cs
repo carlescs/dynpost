@@ -28,7 +28,12 @@ internal static class RunPlanPaths
 }
 
 /// <summary>Lists the run plans of the workspace with their names, or why a file can't be used.</summary>
-public sealed class ListRunPlans(IRunPlanStore store, IRunPlanFormat format, ILocalOnlyFiles localFiles, CurrentWorkspace current)
+public sealed class ListRunPlans(
+    IRunPlanStore store,
+    IRunPlanFormat format,
+    ILocalOnlyFiles localFiles,
+    CurrentWorkspace current,
+    IRunScheduleStore? schedules = null)
 {
     public async Task<Result<IReadOnlyList<RunPlanFileDto>>> ExecuteAsync(CancellationToken cancellationToken = default)
     {
@@ -45,14 +50,20 @@ public sealed class ListRunPlans(IRunPlanStore store, IRunPlanFormat format, ILo
         }
 
         var localOnly = LocalOnlyPaths.ListOrEmpty(localFiles, root.Value);
+        var scheduled = new HashSet<string>(StringComparer.Ordinal);
+        if (schedules is not null && await schedules.ReadAsync(root.Value, cancellationToken) is { IsSuccess: true } read)
+        {
+            scheduled.UnionWith(read.Value.Where(pair => pair.Value.Enabled).Select(pair => pair.Key));
+        }
+
         var plans = new List<RunPlanFileDto>();
         foreach (var path in paths.Value)
         {
             var text = await store.ReadAsync(root.Value, path, cancellationToken);
             var plan = text.IsSuccess ? format.Parse(text.Value) : text.Error!;
             plans.Add(plan.IsSuccess
-                ? new RunPlanFileDto(path.Value, plan.Value.Name, null, localOnly.Contains(path))
-                : new RunPlanFileDto(path.Value, null, plan.Error!.Message, localOnly.Contains(path)));
+                ? new RunPlanFileDto(path.Value, plan.Value.Name, null, localOnly.Contains(path), scheduled.Contains(path.Value))
+                : new RunPlanFileDto(path.Value, null, plan.Error!.Message, localOnly.Contains(path), scheduled.Contains(path.Value)));
         }
 
         return plans;
@@ -95,7 +106,8 @@ public sealed class SaveRunPlan(
     IRunStore runs,
     RunRegistry registry,
     ILocalOnlyFiles localFiles,
-    CurrentWorkspace current)
+    CurrentWorkspace current,
+    IRunScheduleStore? schedules = null)
 {
     private const int MaxAttempts = 1000;
 
@@ -138,6 +150,8 @@ public sealed class SaveRunPlan(
 
             // Run history is local and only a convenience: a failure here doesn't undo the rename.
             await runs.MovePlanAsync(root.Value, parsed.Value.Value, target.Value, cancellationToken);
+            await RunSchedules.MoveAsync(
+                schedules, root.Value, new Dictionary<string, string> { [parsed.Value.Value] = target.Value }, cancellationToken);
         }
 
         return new RunPlanDocumentDto(savedPath.Value, text, RunPlanChecks.Problem(plan));
@@ -239,7 +253,8 @@ public sealed class DeleteRunPlan(
     IRunStore runs,
     RunRegistry registry,
     ILocalOnlyFiles localFiles,
-    CurrentWorkspace current)
+    CurrentWorkspace current,
+    IRunScheduleStore? schedules = null)
 {
     public async Task<Result<Unit>> ExecuteAsync(string path, CancellationToken cancellationToken = default)
     {
@@ -270,6 +285,7 @@ public sealed class DeleteRunPlan(
         // is local and only a convenience, so neither failure undoes the delete.
         localFiles.Remove(root.Value, parsed.Value);
         await runs.DeletePlanAsync(root.Value, parsed.Value.Value, cancellationToken);
+        await RunSchedules.DeleteAsync(schedules, root.Value, [parsed.Value.Value], cancellationToken);
         return Unit.Value;
     }
 }

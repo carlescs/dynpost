@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { RunResultDto } from '../../../../models/messages';
 import { Bridge } from '../../../../services/bridge';
@@ -5,7 +6,7 @@ import { RunPlanDraft, RunStore } from '../../../../services/run-store';
 import { RunEditor } from './run-editor';
 
 describe('RunEditor', () => {
-  function create(run: RunResultDto | null = null) {
+  function create(run: RunResultDto | null = null, scheduled = false) {
     const draft: RunPlanDraft = {
       key: 'run:a.run.yaml',
       path: 'a.run.yaml',
@@ -22,7 +23,14 @@ describe('RunEditor', () => {
     };
     TestBed.configureTestingModule({
       providers: [
-        { provide: RunStore, useValue: {} },
+        {
+          provide: RunStore,
+          useValue: {
+            plans: signal([{ path: 'a.run.yaml', name: 'A', error: null, scheduled }]),
+            nameOf: () => 'A',
+            refresh: vi.fn().mockResolvedValue(undefined),
+          },
+        },
         { provide: Bridge, useValue: { send: vi.fn().mockReturnValue(new Promise(() => {})) } },
       ],
     });
@@ -33,6 +41,17 @@ describe('RunEditor', () => {
   }
   const zones = (element: HTMLElement) =>
     [...element.querySelectorAll('[data-zone]')].map((zone) => zone.getAttribute('data-zone'));
+
+  it('shows whether the plan runs on a schedule', () => {
+    const button = (fixture: ReturnType<typeof create>) =>
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')].find((b) =>
+        /Schedule/.test(b.textContent ?? ''),
+      )!;
+
+    expect(button(create()).textContent?.trim()).toBe('Schedule');
+    TestBed.resetTestingModule();
+    expect(button(create(null, true)).textContent?.trim()).toBe('Scheduled');
+  });
 
   it('maximizes either zone to the full width and restores it', () => {
     const fixture = create();

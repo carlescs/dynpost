@@ -31,6 +31,7 @@ import {
   RunComparisonDto,
   RunPlanDocumentDto,
   RunResultDto,
+  RunScheduleDto,
   RunSampleDto,
   RunSamplesPageDto,
   RunStatsDto,
@@ -207,6 +208,8 @@ export class MockBackend {
   private activeEnvironment: string | null = 'dev.yaml';
   /** Files kept on this computer only (git-ignored), by workspace path. */
   private readonly localOnly = new Set<string>();
+  /** Run plan schedules by plan path; the mock never runs them (nor checks or times them). */
+  private readonly schedules = new Map<string, RunScheduleDto>();
   /** The headers and auth folders set (their `_folder.yaml`), by folder path. */
   private readonly folderSettings = new Map<string, FolderSettingsDto>([
     [
@@ -384,7 +387,7 @@ export class MockBackend {
         type: request.type.replace('runFolder.', 'folder.') as typeof request.type,
       });
     }
-    if (request.type.startsWith('runPlan.') || request.type.startsWith('run.')) {
+    if (/^run(Plan|Schedule)?\./.test(request.type)) {
       return this.handleRuns(request, ok, fail);
     }
     if (request.type === 'workspace.recent') {
@@ -1636,6 +1639,7 @@ export class MockBackend {
               name: /^name:\s*(.+)$/m.exec(yaml)?.[1] ?? null,
               error: null,
               localOnly: this.localOnly.has(planPath),
+              scheduled: !!this.schedules.get(planPath)?.enabled,
             })),
         );
       case 'runPlan.open': {
@@ -1689,7 +1693,22 @@ export class MockBackend {
           return fail(ERROR_CODES.notFound, 'The run plan does not exist.');
         }
         for (const [runId, run] of this.runs) if (run.path === path) this.runs.delete(runId);
+        this.schedules.delete(path);
         return ok(null);
+      }
+      case 'runSchedule.get':
+        return ok(this.schedules.get(path) ?? null);
+      case 'runSchedule.set': {
+        const schedule = payload?.['schedule'] as RunScheduleDto | null;
+        if (!schedule) {
+          this.schedules.delete(path);
+          return ok(null);
+        }
+        if (!this.runPlans.has(path))
+          return fail(ERROR_CODES.notFound, 'The run plan does not exist.');
+        const saved = { ...schedule, nextRun: null };
+        this.schedules.set(path, saved);
+        return ok(saved);
       }
       case 'run.start': {
         const yaml = this.runPlans.get(path);

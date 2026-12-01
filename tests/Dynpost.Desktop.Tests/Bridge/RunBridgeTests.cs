@@ -1,8 +1,11 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Dynpost.Application.Common;
 using Dynpost.Application.Runs;
 using Dynpost.Application.Workspaces;
 using Dynpost.Desktop.Bridge;
+using Dynpost.Domain.Runs;
+using Dynpost.Domain.Workspaces;
 using NSubstitute;
 
 namespace Dynpost.Desktop.Tests.Bridge;
@@ -72,5 +75,53 @@ public sealed class RunBridgeTests
         Assert.Equal(
             new[] { "baseline", "change", "changePercent", "current", "metric", "verdict" },
             Names(row.GetProperty("metrics")[0]));
+    }
+
+    [Fact]
+    public async Task Schedule_IsSavedAndReadBackWithItsNextRun()
+    {
+        var schedules = Substitute.For<IRunScheduleStore>();
+        IReadOnlyDictionary<string, RunSchedule> stored = new Dictionary<string, RunSchedule>();
+        schedules.ReadAsync(Root, Arg.Any<CancellationToken>())
+            .Returns(_ => Result<IReadOnlyDictionary<string, RunSchedule>>.Success(stored));
+        schedules.WriteAsync(Root, Arg.Any<IReadOnlyDictionary<string, RunSchedule>>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                stored = call.Arg<IReadOnlyDictionary<string, RunSchedule>>();
+                return Unit.Value;
+            });
+        var plans = Substitute.For<IRunPlanStore>();
+        plans.Exists(Root, Arg.Any<WorkspacePath>()).Returns(true);
+        var current = new CurrentWorkspace();
+        current.Open(Root);
+        using var services = new ServiceCollection()
+            .AddSingleton(schedules)
+            .AddSingleton(plans)
+            .AddSingleton(current)
+            .AddSingleton(TimeProvider.System)
+            .AddTransient<GetRunSchedule>()
+            .AddTransient<SetRunSchedule>()
+            .BuildServiceProvider();
+        var router = BridgeHandlers.Create(services, Substitute.For<IFileDialogs>(), Substitute.For<IAppWindow>());
+
+        async Task<JsonElement> Send(string type, object payload)
+        {
+            var json = await router.HandleAsync(JsonSerializer.Serialize(new { id = "1", type, payload }));
+            return JsonDocument.Parse(json!).RootElement.Clone();
+        }
+
+        var saved = await Send("runSchedule.set", new
+        {
+            path = "plans/smoke.run.yaml",
+            schedule = new { enabled = true, kind = "weekly", at = "09:30", days = new[] { "fri", "mon" } },
+        });
+        var read = await Send("runSchedule.get", new { path = "plans/smoke.run.yaml" });
+
+        Assert.True(saved.GetProperty("ok").GetBoolean(), saved.ToString());
+        var payload = read.GetProperty("payload");
+        Assert.Equal("weekly", payload.GetProperty("kind").GetString());
+        Assert.Equal("09:30", payload.GetProperty("at").GetString());
+        Assert.Equal(["mon", "fri"], payload.GetProperty("days").EnumerateArray().Select(d => d.GetString()));
+        Assert.Equal(JsonValueKind.String, payload.GetProperty("nextRun").ValueKind);
     }
 }

@@ -46,17 +46,21 @@ internal static class RunFolders
     /// <summary>Points the saved runs of the plans that were in <paramref name="from"/> at their paths under <paramref name="to"/>.</summary>
     public static async Task FollowAsync(
         IRunStore runs,
+        IRunScheduleStore? schedules,
         string root,
         IEnumerable<WorkspacePath> plans,
         WorkspacePath from,
         WorkspacePath to,
         CancellationToken cancellationToken)
     {
-        // Run history is local and only a convenience: a failure here doesn't undo the move.
-        foreach (var plan in plans)
+        // Run history and schedules are local and only a convenience: a failure here doesn't undo the move.
+        var moves = plans.ToDictionary(plan => plan.Value, plan => to.Value + plan.Value[from.Value.Length..], StringComparer.Ordinal);
+        foreach (var (plan, target) in moves)
         {
-            await runs.MovePlanAsync(root, plan.Value, to.Value + plan.Value[from.Value.Length..], cancellationToken);
+            await runs.MovePlanAsync(root, plan, target, cancellationToken);
         }
+
+        await RunSchedules.MoveAsync(schedules, root, moves, cancellationToken);
     }
 }
 
@@ -100,7 +104,8 @@ public sealed class RenameRunFolder(
     IWorkspaceRepository repository,
     IRunStore runs,
     RunRegistry registry,
-    CurrentWorkspace current)
+    CurrentWorkspace current,
+    IRunScheduleStore? schedules = null)
 {
     public async Task<Result<FolderDto>> ExecuteAsync(string path, string name, CancellationToken cancellationToken = default)
     {
@@ -125,7 +130,7 @@ public sealed class RenameRunFolder(
         if (renamed.IsSuccess && renamed.Value.Path != scan.Value.Folder.Value)
         {
             await RunFolders.FollowAsync(
-                runs, root.Value, scan.Value.Plans, scan.Value.Folder, WorkspacePath.Parse(renamed.Value.Path), cancellationToken);
+                runs, schedules, root.Value, scan.Value.Plans, scan.Value.Folder, WorkspacePath.Parse(renamed.Value.Path), cancellationToken);
         }
 
         return renamed;
@@ -141,7 +146,8 @@ public sealed class MoveRunFolder(
     IWorkspaceRepository repository,
     IRunStore runs,
     RunRegistry registry,
-    CurrentWorkspace current)
+    CurrentWorkspace current,
+    IRunScheduleStore? schedules = null)
 {
     public async Task<Result<FolderDto>> ExecuteAsync(string path, string parent, CancellationToken cancellationToken = default)
     {
@@ -166,7 +172,7 @@ public sealed class MoveRunFolder(
         if (moved.IsSuccess && moved.Value.Path != scan.Value.Folder.Value)
         {
             await RunFolders.FollowAsync(
-                runs, root.Value, scan.Value.Plans, scan.Value.Folder, WorkspacePath.Parse(moved.Value.Path), cancellationToken);
+                runs, schedules, root.Value, scan.Value.Plans, scan.Value.Folder, WorkspacePath.Parse(moved.Value.Path), cancellationToken);
         }
 
         return moved;
@@ -209,7 +215,8 @@ public sealed class DeleteRunFolder(
     IWorkspaceRepository repository,
     IRunStore runs,
     RunRegistry registry,
-    CurrentWorkspace current)
+    CurrentWorkspace current,
+    IRunScheduleStore? schedules = null)
 {
     public async Task<Result<Unit>> ExecuteAsync(string path, CancellationToken cancellationToken = default)
     {
@@ -238,6 +245,8 @@ public sealed class DeleteRunFolder(
             {
                 await runs.DeletePlanAsync(root.Value, plan.Value, cancellationToken);
             }
+
+            await RunSchedules.DeleteAsync(schedules, root.Value, scan.Value.Plans.Select(plan => plan.Value), cancellationToken);
         }
 
         return deleted;
@@ -254,7 +263,8 @@ public sealed class MoveRunPlan(
     IRunStore runs,
     RunRegistry registry,
     ILocalOnlyFiles localFiles,
-    CurrentWorkspace current)
+    CurrentWorkspace current,
+    IRunScheduleStore? schedules = null)
 {
     public async Task<Result<MovedRunPlanDto>> ExecuteAsync(string path, string folder, CancellationToken cancellationToken = default)
     {
@@ -310,6 +320,8 @@ public sealed class MoveRunPlan(
         }
 
         await runs.MovePlanAsync(root.Value, parsed.Value.Value, destination.Value, cancellationToken);
+        await RunSchedules.MoveAsync(
+            schedules, root.Value, new Dictionary<string, string> { [parsed.Value.Value] = destination.Value }, cancellationToken);
         return new MovedRunPlanDto(destination.Value);
     }
 }

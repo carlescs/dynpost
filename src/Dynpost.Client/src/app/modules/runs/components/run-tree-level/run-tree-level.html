@@ -148,6 +148,14 @@
             <fa-icon class="shrink-0 text-sky-600" [icon]="faGaugeHigh" />
             <span class="truncate">{{ node.name }}</span>
           }
+          @if (node.plan?.scheduled) {
+            <fa-icon
+              class="shrink-0 text-[10px] text-slate-400"
+              title="Runs on a schedule"
+              aria-label="Runs on a schedule"
+              [icon]="faClock"
+            />
+          }
         </button>
         <app-sharing-toggle
           [localOnly]="!!node.plan?.localOnly"

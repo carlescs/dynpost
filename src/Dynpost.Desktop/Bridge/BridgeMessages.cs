@@ -5,6 +5,7 @@ using Dynpost.Application.Environments;
 using Dynpost.Application.Folders;
 using Dynpost.Application.Git;
 using Dynpost.Application.Requests;
+using Dynpost.Application.Runs;
 using Dynpost.Application.Secrets;
 using Dynpost.Domain.Workspaces;
 
@@ -332,6 +333,15 @@ internal static class BridgeMessageTypes
     /// </summary>
     public const string RunCompare = "run.compare";
 
+    /// <summary>The schedule of a run plan, or none. Payload: <see cref="RunPlanPathPayload"/>. Result: schedule or <c>null</c>.</summary>
+    public const string RunScheduleGet = "runSchedule.get";
+
+    /// <summary>
+    /// Sets the schedule of a run plan, or removes it when the schedule is <c>null</c>.
+    /// Payload: <see cref="SetRunSchedulePayload"/>. Result: the saved schedule or <c>null</c>.
+    /// </summary>
+    public const string RunScheduleSet = "runSchedule.set";
+
     /// <summary>Reads the open workspace's git status. Payload: none. Result: git status.</summary>
     public const string GitStatus = "git.status";
 
@@ -571,6 +581,18 @@ internal static class BridgeEventTypes
 
     /// <summary>A load run started outside the UI (the MCP server). Payload: <see cref="RunStartedEvent"/>.</summary>
     public const string RunStarted = "run.started";
+
+    /// <summary>
+    /// A scheduled run started, ended or couldn't start, so the UI tells the user.
+    /// Payload: <see cref="Dynpost.Application.Runs.ScheduledRunNotice"/>.
+    /// </summary>
+    public const string RunScheduled = "run.scheduled";
+
+    /// <summary>
+    /// The user clicked the system notification of a scheduled run: the UI shows that run in its
+    /// plan's tab. Payload: <see cref="RunStartedEvent"/>.
+    /// </summary>
+    public const string RunOpen = "run.open";
 
     /// <summary>
     /// Something outside the UI (the MCP server) asks it to open a request, run plan or
@@ -860,6 +882,8 @@ internal sealed record MoveRunPlanPayload(string Path, string Folder);
 internal sealed record StartRunPayload(string Path, bool ConfirmLarge = false);
 
 internal sealed record RunIdPayload(string RunId);
+
+internal sealed record SetRunSchedulePayload(string Path, RunScheduleDto? Schedule);
 
 internal sealed record RunIdsPayload(IReadOnlyList<string> RunIds);
 

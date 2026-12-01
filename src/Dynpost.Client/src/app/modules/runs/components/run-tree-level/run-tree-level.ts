@@ -8,6 +8,7 @@ import {
   faFolder,
   faFolderOpen,
   faFolderPlus,
+  faClock,
   faGaugeHigh,
   faPen,
   faPlus,
@@ -56,6 +57,7 @@ export class RunTreeLevel {
   protected readonly faFolderOpen = faFolderOpen;
   protected readonly faFolderPlus = faFolderPlus;
   protected readonly faGaugeHigh = faGaugeHigh;
+  protected readonly faClock = faClock;
   protected readonly faPen = faPen;
   protected readonly faPlus = faPlus;
   protected readonly faTrash = faTrash;
