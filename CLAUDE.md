@@ -17,7 +17,10 @@ Initial scope: request editor, response viewer, collections, environments with
 response history, git sync, a load runner (`Domain/Runs`, `Application/Runs`,
 `Infrastructure/Runs`, client `modules/runs`; plans are `*.run.yaml` files in
 `plans/`, results go to `.dynpost/runs/`; schedules (`Domain/Runs/RunSchedule.cs`) are local, in
-`.dynpost/schedules.json`, and `Application/Runs/RunScheduler.cs` starts due plans and reports a
+`.dynpost/schedules.json` (the per-user `AppSettings.ScheduledWorkspaces` lists the workspaces
+that have some, so they run whichever workspace is open; `StartRun` and `ActiveEnvironment` take a
+root for that), cron expressions are parsed by `Domain/Runs/CronExpression.cs`, and
+`Application/Runs/RunScheduler.cs` starts due plans and reports a
 `run.scheduled` event, shown by the client's `NotificationStore` and, while the window isn't in
 front, by `Desktop/Window/SystemNotifications.cs`). Out of scope: scripting/tests, functional
 runners, mock servers, cloud accounts. See `README.md` for the planned workspace format.

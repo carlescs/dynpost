@@ -34,12 +34,12 @@ export class WorkspaceSync {
       this.bridge.on('run.started', ({ path, runId }) => {
         if (this.workspace.workspace()) void this.runs.followStarted(path, runId);
       }),
-      this.bridge.on('run.scheduled', (notice) => {
-        if (this.workspace.workspace()) void this.runs.scheduled(notice);
-      }),
-      this.bridge.on('run.open', ({ path, runId }) => {
-        if (this.workspace.workspace()) void this.runs.followStarted(path, runId);
-      }),
+      // Scheduled runs may belong to another workspace, or run with none open.
+      this.bridge.on('run.scheduled', (notice) => void this.runs.scheduled(notice)),
+      this.bridge.on(
+        'run.open',
+        ({ root, path, runId }) => void this.runs.openRun(root, path, runId),
+      ),
       this.bridge.on('item.open', (item) => void this.open(item)),
       // The host watches the workspace and its repository, whoever changes them.
       this.bridge.on('git.changed', () => {

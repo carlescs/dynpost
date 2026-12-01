@@ -1271,22 +1271,37 @@ CSV/JSON/HTML export, per-thread cookie jars and folder bodies for multipart
 
 ### Scheduled runs
 
-A plan can run on its own, in the background. Press **Schedule** in the plan's tab and choose
-**Every** so many minutes or hours (counted from when you save the schedule), or **At** a time of
-day (the computer's time) on some days of the week; the dialog shows the next run. Untick **Run
-this plan on a schedule** to pause it without losing it, or press **Remove schedule**. A scheduled
-plan has a clock next to it in the **Load runs** view.
+A plan can run on its own, in the background. Press **Schedule** in the plan's tab and choose when
+(times of day are the computer's):
 
-Scheduled plans run like the **Run** button runs them (a run over 200 threads needs no
-confirmation: scheduling it was the go-ahead), while Dynpost has the workspace open, also when
-its window is hidden in the [system tray](#running-in-the-system-tray). Times missed while Dynpost
-is closed, or while another workspace is open, are skipped rather than caught up, and a plan still
-running when it is due again isn't started twice. Each run is saved with the plan's other runs,
-and an open tab of the plan follows it live.
+- **Every** so many minutes or hours, counted from when you save the schedule; or, with **Only
+  between**, lined up on the clock between two times on some days of the week (every 15 minutes
+  between 09:00 and 18:00 on weekdays runs at 09:00, 09:15, … 18:00);
+- **At times**: at one or more times of day (08:30, 12:00, 17:45) on some days;
+- **Hourly**: at a minute past some hours of the day (at :05 past 9, 13 and 17) on some days;
+- **Cron**: a five-field cron expression (minute, hour, day of the month, month, day of the week),
+  such as `*/10 9-17 * * 1-5`, with `*`, lists, ranges, steps, month and day names and `@hourly`,
+  `@daily`, `@weekly`, `@monthly` and `@yearly`. When both day fields are set, either one matching
+  is enough, as in cron.
+
+The dialog shows the next three runs as you edit, or what is wrong. Untick **Run this plan on a
+schedule** to pause it without losing it, or press **Remove schedule**. A scheduled plan has a
+clock next to it in the **Load runs** view.
+
+The plan doesn't need to be open: scheduled plans run whenever Dynpost is running, whichever
+workspace is open (or none), also when its window is hidden in the
+[system tray](#running-in-the-system-tray). Dynpost remembers which workspaces have schedules in
+your user settings, and each run uses its own workspace's files and selected environment (or the
+plan's `environments`). They run like the **Run** button runs them (a run over 200 threads needs
+no confirmation: scheduling it was the go-ahead). Times missed while Dynpost is closed are skipped
+rather than caught up, and a plan still running when it is due again isn't started twice. Each
+run is saved with the plan's other runs, and an open tab of the plan follows it live.
 
 When a scheduled run starts, ends, or can't start, Dynpost shows a notification in the corner of
 the window with the outcome (requests, error rate, p95 and how the thresholds went) and a **View
-results** link that opens the plan's tab on that run. Failures stay until you dismiss them. While
+results** link that opens the plan's tab on that run. A run of another workspace names it, and
+its link opens that workspace first (asking about unsaved changes). Failures stay until you
+dismiss them. While
 the window isn't in front, the system shows the outcome too: a notification from the tray icon on
 Windows (the icon appears while it shows, even if the tray is off), and a desktop notification
 through `notify-send` on Linux (from `libnotify-bin`; clicking it needs libnotify 0.7.10 or later).

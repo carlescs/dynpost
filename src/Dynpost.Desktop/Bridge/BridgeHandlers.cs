@@ -207,6 +207,8 @@ internal static class BridgeHandlers
                 (p, ct) => Use<GetRunSchedule>().ExecuteAsync(p.Path, ct))
             .Register<SetRunSchedulePayload, RunScheduleDto?>(BridgeMessageTypes.RunScheduleSet,
                 (p, ct) => Use<SetRunSchedule>().ExecuteAsync(p.Path, p.Schedule, ct))
+            .Register<PreviewRunSchedulePayload, RunSchedulePreviewDto>(BridgeMessageTypes.RunSchedulePreview,
+                (p, _) => Task.FromResult<Result<RunSchedulePreviewDto>>(Use<PreviewRunSchedule>().Execute(p.Schedule)))
             .Register<CookieJarPayload, IReadOnlyList<CookieDto>>(BridgeMessageTypes.CookieList,
                 (p, ct) => Use<ListCookies>().ExecuteAsync(p.Environment, ct))
             .Register<DeleteCookiePayload, IReadOnlyList<CookieDto>>(BridgeMessageTypes.CookieDelete,

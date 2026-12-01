@@ -1698,6 +1698,8 @@ export class MockBackend {
       }
       case 'runSchedule.get':
         return ok(this.schedules.get(path) ?? null);
+      case 'runSchedule.preview':
+        return ok({ nextRuns: [], error: null });
       case 'runSchedule.set': {
         const schedule = payload?.['schedule'] as RunScheduleDto | null;
         if (!schedule) {

@@ -1,5 +1,6 @@
 using Dynpost.Application.Common;
 using Dynpost.Application.Runs;
+using Dynpost.Application.Settings;
 using Dynpost.Application.Workspaces;
 using Dynpost.Domain.Runs;
 using Dynpost.Domain.Workspaces;
@@ -32,22 +33,22 @@ public class RunSchedulerTests
         _schedules.ReadAsync(Root, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyDictionary<string, RunSchedule>>.Success(new Dictionary<string, RunSchedule> { [PlanFile] = schedule }));
 
-    private RunScheduler Create()
+    private RunScheduler Create(IAppSettingsStore? settings = null)
     {
-        var scheduler = new RunScheduler(_schedules, _current, _registry, Start, _time);
+        var scheduler = new RunScheduler(_schedules, _current, _registry, Start, _time, settings);
         scheduler.Start(_notices.Add);
         return scheduler;
     }
 
-    private Task<Result<StartedRunDto>> Start(string path, CancellationToken cancellationToken)
+    private Task<Result<StartedRunDto>> Start(string root, string path, CancellationToken cancellationToken)
     {
-        _started.Add(path);
+        _started.Add(root == Root ? path : $"{root}:{path}");
         if (_startResult is { } result)
         {
             return Task.FromResult(result);
         }
 
-        var run = new ActiveRun("run-1", Root, path, Plan(), _time.GetUtcNow());
+        var run = new ActiveRun("run-1", root, path, Plan(), _time.GetUtcNow());
         _registry.Add(run);
         return Task.FromResult<Result<StartedRunDto>>(new StartedRunDto("run-1"));
     }
@@ -95,10 +96,11 @@ public class RunSchedulerTests
     }
 
     [Fact]
-    public async Task TimesMissedBeforeTheFirstCheck_AreSkipped()
+    public async Task TimesMissedBeforeTheAppStarted_AreSkipped()
     {
         _time.Now = Since.AddHours(5);
         var scheduler = Create();
+        _time.Now = Since.AddHours(5).AddSeconds(15);
 
         await scheduler.TickAsync();
 
@@ -162,19 +164,39 @@ public class RunSchedulerTests
     }
 
     [Fact]
-    public async Task OpeningAnotherWorkspace_StartsCountingAgain()
+    public async Task TheSchedulesOfAWorkspaceThatIsNotOpen_RunToo()
     {
-        var scheduler = Create();
+        const string other = "/work/other";
+        var settings = Substitute.For<IAppSettingsStore>();
+        settings.LoadAsync(Arg.Any<CancellationToken>()).Returns(AppSettings.Default with { ScheduledWorkspaces = [other] });
+        _schedules.ReadAsync(other, Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyDictionary<string, RunSchedule>>.Success(new Dictionary<string, RunSchedule>
+            {
+                ["plans/nightly.run.yaml"] = new(new IntervalRule(TimeSpan.FromMinutes(5)), true, Since),
+            }));
+        _current.Open("/work/third");
+        var scheduler = Create(settings);
+
+        _time.Now = Since.AddMinutes(5);
         await scheduler.TickAsync();
 
-        _current.Open("/work/other");
+        Assert.Equal([$"{other}:plans/nightly.run.yaml"], _started);
+        var notice = Assert.Single(_notices);
+        Assert.Equal(other, notice.Root);
+        Assert.Equal("other", notice.Workspace);
+    }
+
+    [Fact]
+    public async Task TheOpenWorkspace_RunsEvenIfTheSettingsDontListIt()
+    {
+        var settings = Substitute.For<IAppSettingsStore>();
+        settings.LoadAsync(Arg.Any<CancellationToken>()).Returns(AppSettings.Default);
+        var scheduler = Create(settings);
+
         _time.Now = Since.AddMinutes(10);
         await scheduler.TickAsync();
-        _current.Open(Root);
-        _time.Now = Since.AddMinutes(11);
-        await scheduler.TickAsync();
 
-        Assert.Empty(_started);
+        Assert.Equal([PlanFile], _started);
     }
 
     [Fact]

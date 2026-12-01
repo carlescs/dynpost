@@ -34,6 +34,7 @@ describe('WorkspaceSync', () => {
       reloadFromDisk: vi.fn().mockResolvedValue(undefined),
       followStarted: vi.fn().mockResolvedValue(undefined),
       scheduled: vi.fn().mockResolvedValue(undefined),
+      openRun: vi.fn().mockResolvedValue(undefined),
       open: vi.fn().mockResolvedValue(undefined),
     };
     const compare = { reload: vi.fn().mockResolvedValue(undefined) };
@@ -148,6 +149,8 @@ describe('WorkspaceSync', () => {
   it('tells about scheduled runs and shows the run a system notification asks for', () => {
     const { emit, runs } = setup();
     const notice: BridgeEvents['run.scheduled'] = {
+      root: '/work/api',
+      workspace: 'api',
       path: 'plans/smoke.run.yaml',
       planName: 'Smoke',
       runId: 'run-1',
@@ -158,10 +161,10 @@ describe('WorkspaceSync', () => {
     };
 
     emit('run.scheduled', notice);
-    emit('run.open', { path: 'plans/smoke.run.yaml', runId: 'run-1' });
+    emit('run.open', { root: '/work/other', path: 'plans/smoke.run.yaml', runId: 'run-1' });
 
     expect(runs.scheduled).toHaveBeenCalledWith(notice);
-    expect(runs.followStarted).toHaveBeenCalledWith('plans/smoke.run.yaml', 'run-1');
+    expect(runs.openRun).toHaveBeenCalledWith('/work/other', 'plans/smoke.run.yaml', 'run-1');
   });
 
   it('stops listening when the app is destroyed', () => {

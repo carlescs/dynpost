@@ -6,22 +6,47 @@ public closed record ScheduleRule;
 /// <summary>Every <paramref name="Every"/>, counted from when the schedule was set.</summary>
 public sealed record IntervalRule(TimeSpan Every) : ScheduleRule;
 
-/// <summary>At a time of day (in the computer's time zone) on some days of the week.</summary>
-public sealed record WeeklyRule(TimeOnly At, IReadOnlyList<DayOfWeek> Days) : ScheduleRule
+/// <summary>
+/// Every <paramref name="Every"/> from <paramref name="From"/> until <paramref name="To"/> (both
+/// included when they fall on the beat), on some days of the week: lined up on the clock, so every
+/// 15 minutes from 09:00 runs at 09:00, 09:15, 09:30…
+/// </summary>
+public sealed record WindowRule(TimeSpan Every, TimeOnly From, TimeOnly To, IReadOnlyList<DayOfWeek> Days) : ScheduleRule
 {
-    public bool Equals(WeeklyRule? other) =>
-        other is not null && At == other.At && Days.Order().SequenceEqual(other.Days.Order());
+    public bool Equals(WindowRule? other) =>
+        other is not null && Every == other.Every && From == other.From && To == other.To && Schedules.SameDays(Days, other.Days);
 
-    public override int GetHashCode() => HashCode.Combine(At, Days.Aggregate(0, (bits, day) => bits | (1 << (int)day)));
+    public override int GetHashCode() => HashCode.Combine(Every, From, To, Schedules.DayBits(Days));
 }
+
+/// <summary>At some times of day on some days of the week.</summary>
+public sealed record TimesRule(IReadOnlyList<TimeOnly> Times, IReadOnlyList<DayOfWeek> Days) : ScheduleRule
+{
+    public bool Equals(TimesRule? other) =>
+        other is not null && Times.Order().SequenceEqual(other.Times.Order()) && Schedules.SameDays(Days, other.Days);
+
+    public override int GetHashCode() => HashCode.Combine(Times.Count, Schedules.DayBits(Days));
+}
+
+/// <summary>At <paramref name="Minute"/> past some hours of the day, on some days of the week.</summary>
+public sealed record HoursRule(int Minute, IReadOnlyList<int> Hours, IReadOnlyList<DayOfWeek> Days) : ScheduleRule
+{
+    public bool Equals(HoursRule? other) =>
+        other is not null && Minute == other.Minute && Hours.Order().SequenceEqual(other.Hours.Order()) && Schedules.SameDays(Days, other.Days);
+
+    public override int GetHashCode() => HashCode.Combine(Minute, Hours.Aggregate(0, (bits, hour) => bits | (1 << hour)), Schedules.DayBits(Days));
+}
+
+/// <summary>When a cron expression says.</summary>
+public sealed record CronRule(CronExpression Expression) : ScheduleRule;
 
 /// <summary>
 /// A run plan's schedule: the app starts the plan in the background each time the rule says, while
-/// it runs with the plan's workspace open. Times the app missed (closed, or another workspace open)
+/// it runs. Times of day are in the computer's time zone. Times the app missed (it wasn't running)
 /// are skipped, not caught up.
 /// </summary>
 /// <param name="Enabled">Whether the plan runs; a disabled schedule is kept for later.</param>
-/// <param name="Since">When the schedule was set; intervals are counted from it.</param>
+/// <param name="Since">When the schedule was set: it never runs before, and intervals count from it.</param>
 public sealed record RunSchedule(ScheduleRule Rule, bool Enabled, DateTimeOffset Since)
 {
     /// <summary>The shortest interval accepted.</summary>
@@ -30,32 +55,74 @@ public sealed record RunSchedule(ScheduleRule Rule, bool Enabled, DateTimeOffset
     /// <summary>The longest interval accepted.</summary>
     public static readonly TimeSpan MaxInterval = TimeSpan.FromDays(31);
 
+    /// <summary>How far ahead the next run is looked for: a cron expression may match one day in four years.</summary>
+    private const int SearchDays = (366 * 4) + 7;
+
     /// <summary>Problems that keep the schedule from being used; empty when it is valid.</summary>
     public IReadOnlyList<string> Validate() => Rule switch
     {
         IntervalRule interval when interval.Every < MinInterval => ["Run at most once a minute."],
         IntervalRule interval when interval.Every > MaxInterval => ["Run at least once every 31 days."],
         IntervalRule => [],
-        WeeklyRule weekly when weekly.Days.Count == 0 => ["Pick at least one day."],
-        WeeklyRule => [],
+        WindowRule window when window.Every < MinInterval => ["Run at most once a minute."],
+        WindowRule window when window.Every > TimeSpan.FromHours(24) => ["Within hours of the day, run at least once a day."],
+        WindowRule window when window.To < window.From => ["The hours must end after they start."],
+        WindowRule window when window.Days.Count == 0 => ["Pick at least one day."],
+        WindowRule => [],
+        TimesRule times when times.Times.Count == 0 => ["Pick at least one time of day."],
+        TimesRule times when times.Days.Count == 0 => ["Pick at least one day."],
+        TimesRule => [],
+        HoursRule hours when hours.Minute is < 0 or > 59 => ["The minute must be between 0 and 59."],
+        HoursRule hours when hours.Hours.Count == 0 || hours.Hours.Any(h => h is < 0 or > 23) => ["Pick at least one hour of the day."],
+        HoursRule hours when hours.Days.Count == 0 => ["Pick at least one day."],
+        HoursRule => [],
+        CronRule cron when cron.Expression.TimesOfDay.Count == 0
+            || Calendar(DateTimeOffset.UnixEpoch, TimeZoneInfo.Utc, cron.Expression.MatchesDate, cron.Expression.TimesOfDay) is null
+            => ["The cron expression never matches a date."],
+        CronRule => [],
     };
 
     /// <summary>
     /// The first time after <paramref name="after"/> the rule says the plan runs, whether or not
     /// the schedule is enabled; <c>null</c> when the rule never runs.
     /// </summary>
-    /// <param name="zone">The time zone of a <see cref="WeeklyRule"/>'s time of day.</param>
-    public DateTimeOffset? NextAfter(DateTimeOffset after, TimeZoneInfo zone) => Rule switch
+    /// <param name="zone">The time zone of the rule's times of day.</param>
+    public DateTimeOffset? NextAfter(DateTimeOffset after, TimeZoneInfo zone)
     {
-        IntervalRule interval => NextInterval(interval.Every, after),
-        WeeklyRule weekly => NextWeekly(weekly, after, zone),
-    };
+        if (after < Since)
+        {
+            after = Since;
+        }
+
+        return Rule switch
+        {
+            IntervalRule interval => NextInterval(interval.Every, after),
+            WindowRule window => Calendar(after, zone, OnDays(window.Days), WindowTimes(window)),
+            TimesRule times => Calendar(after, zone, OnDays(times.Days), times.Times.Distinct().Order().ToList()),
+            HoursRule hours => Calendar(
+                after, zone, OnDays(hours.Days), hours.Hours.Distinct().Order().Select(h => new TimeOnly(h, hours.Minute)).ToList()),
+            CronRule cron => Calendar(after, zone, cron.Expression.MatchesDate, cron.Expression.TimesOfDay),
+        };
+    }
+
+    /// <summary>The next <paramref name="count"/> times the plan runs after <paramref name="after"/>.</summary>
+    public IReadOnlyList<DateTimeOffset> NextRuns(DateTimeOffset after, TimeZoneInfo zone, int count)
+    {
+        var runs = new List<DateTimeOffset>();
+        while (runs.Count < count && NextAfter(after, zone) is { } next)
+        {
+            runs.Add(next);
+            after = next;
+        }
+
+        return runs;
+    }
 
     /// <summary>Whether the plan was due to start in (<paramref name="from"/>, <paramref name="to"/>].</summary>
     public bool IsDue(DateTimeOffset from, DateTimeOffset to, TimeZoneInfo zone) =>
         Enabled
         && Validate().Count == 0
-        && NextAfter(from > Since ? from : Since, zone) is { } next
+        && NextAfter(from, zone) is { } next
         && next <= to;
 
     private DateTimeOffset? NextInterval(TimeSpan every, DateTimeOffset after)
@@ -65,46 +132,73 @@ public sealed record RunSchedule(ScheduleRule Rule, bool Enabled, DateTimeOffset
             return null;
         }
 
-        if (after < Since)
-        {
-            return Since + every;
-        }
-
         var passed = (after - Since).Ticks / every.Ticks;
         return Since + TimeSpan.FromTicks(every.Ticks * (passed + 1));
     }
 
-    private static DateTimeOffset? NextWeekly(WeeklyRule rule, DateTimeOffset after, TimeZoneInfo zone)
+    private static Func<DateOnly, bool> OnDays(IReadOnlyList<DayOfWeek> days) => date => days.Contains(date.DayOfWeek);
+
+    private static List<TimeOnly> WindowTimes(WindowRule window)
     {
-        if (rule.Days.Count == 0)
+        var times = new List<TimeOnly>();
+        if (window.Every <= TimeSpan.Zero)
+        {
+            return times;
+        }
+
+        for (var at = window.From.ToTimeSpan(); at <= window.To.ToTimeSpan(); at += window.Every)
+        {
+            times.Add(TimeOnly.FromTimeSpan(at));
+        }
+
+        return times;
+    }
+
+    /// <summary>The first of <paramref name="times"/> (in order) on a day <paramref name="matches"/> after <paramref name="after"/>.</summary>
+    private static DateTimeOffset? Calendar(
+        DateTimeOffset after,
+        TimeZoneInfo zone,
+        Func<DateOnly, bool> matches,
+        IReadOnlyList<TimeOnly> times)
+    {
+        if (times.Count == 0)
         {
             return null;
         }
 
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(after, zone).DateTime);
-        // Today's time may have passed, so a week and a day covers every case.
-        for (var offset = 0; offset <= 7; offset++)
+        for (var offset = 0; offset <= SearchDays; offset++)
         {
             var day = today.AddDays(offset);
-            if (!rule.Days.Contains(day.DayOfWeek))
+            if (!matches(day))
             {
                 continue;
             }
 
-            var local = day.ToDateTime(rule.At, DateTimeKind.Unspecified);
-            // A time skipped by a clock change runs once the clocks have moved on.
-            while (zone.IsInvalidTime(local))
+            foreach (var time in times)
             {
-                local = local.AddMinutes(1);
-            }
+                var local = day.ToDateTime(time, DateTimeKind.Unspecified);
+                // A time skipped by a clock change runs once the clocks have moved on.
+                while (zone.IsInvalidTime(local))
+                {
+                    local = local.AddMinutes(1);
+                }
 
-            var at = new DateTimeOffset(local, zone.GetUtcOffset(local));
-            if (at > after)
-            {
-                return at;
+                var at = new DateTimeOffset(local, zone.GetUtcOffset(local));
+                if (at > after)
+                {
+                    return at;
+                }
             }
         }
 
         return null;
     }
+}
+
+internal static class Schedules
+{
+    public static int DayBits(IEnumerable<DayOfWeek> days) => days.Aggregate(0, (bits, day) => bits | (1 << (int)day));
+
+    public static bool SameDays(IEnumerable<DayOfWeek> a, IEnumerable<DayOfWeek> b) => DayBits(a) == DayBits(b);
 }

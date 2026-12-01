@@ -848,22 +848,41 @@ export interface RunPlanFileDto {
 }
 
 /**
- * When a plan runs on its own, in the background: every `everyMinutes` (`interval`), or at `at`
- * (`HH:mm`, the computer's time) on `days` (`weekly`). Kept on this computer only.
+ * When a plan runs on its own, in the background. Kept on this computer only. Times of day are
+ * `HH:mm` in the computer's time zone; days are `mon`, `tue`, … `sun`.
+ * - `interval`: every `everyMinutes`, counted from when it was saved, or, with `from`, `to` and
+ *   `days`, lined up on the clock from `from` to `to` on those days;
+ * - `times`: at each of `times` on `days`;
+ * - `hours`: at `minute` past each of `hours` (0-23) on `days`;
+ * - `cron`: when the five-field cron expression `cron` says.
  */
 export interface RunScheduleDto {
   enabled: boolean;
-  kind: 'interval' | 'weekly';
+  kind: 'interval' | 'times' | 'hours' | 'cron';
   everyMinutes?: number | null;
-  at?: string | null;
-  /** `mon`, `tue`, … `sun`. */
+  from?: string | null;
+  to?: string | null;
+  times?: string[] | null;
+  minute?: number | null;
+  hours?: number[] | null;
   days?: string[] | null;
-  /** When the plan runs next (ISO 8601); `null` when the schedule is off. Set by the host. */
-  nextRun?: string | null;
+  cron?: string | null;
+  /** The next few runs (ISO 8601); empty when the schedule is off. Set by the host. */
+  nextRuns?: string[] | null;
+}
+
+/** The next runs of a schedule being edited, or why it isn't valid. */
+export interface RunSchedulePreviewDto {
+  nextRuns: string[];
+  error: string | null;
 }
 
 /** What happened to a scheduled run (`run.scheduled` event). */
 export interface ScheduledRunNotice {
+  /** The folder of the plan's workspace, which may not be the open one. */
+  root: string;
+  /** The name of that folder. */
+  workspace: string;
   path: string;
   planName: string;
   /** The run, to show its results; `null` when it didn't start. */
@@ -1137,6 +1156,8 @@ export interface BridgeMessages {
     payload: { path: string; schedule: RunScheduleDto | null };
     result: RunScheduleDto | null;
   };
+  /** The next runs of a schedule being edited, or why it isn't valid. */
+  'runSchedule.preview': { payload: { schedule: RunScheduleDto }; result: RunSchedulePreviewDto };
   /** Shows a folder picker and opens the chosen folder; `null` when cancelled. */
   /** Reads the per-user settings (kept in the host's settings file). */
   'settings.get': { payload: void; result: AppSettingsDto };
@@ -1535,8 +1556,11 @@ export interface BridgeEvents {
   'run.started': { path: string; runId: string };
   /** A scheduled run started, ended or couldn't start. */
   'run.scheduled': ScheduledRunNotice;
-  /** The user clicked the system notification of a run: show it in its plan's tab. */
-  'run.open': { path: string; runId: string };
+  /**
+   * The user clicked the system notification of a run: show it in its plan's tab, opening its
+   * workspace (`root`) first when another one is open.
+   */
+  'run.open': { root: string; path: string; runId: string };
   /**
    * Something outside the UI (an AI assistant) asks to open a workspace file in a tab: a request,
    * a run plan or an environment (whose `id` is its file name; for the others it is the path).

@@ -1,18 +1,26 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { TestBed } from '@angular/core/testing';
 import { Mock } from 'vitest';
-import { RunScheduleDto } from '../../../../models/messages';
+import { RunScheduleDto, RunSchedulePreviewDto } from '../../../../models/messages';
 import { Bridge } from '../../../../services/bridge';
 import { testDateTime, useTestDateFormat } from '../../../../testing/date-format';
-import { ScheduleDialog } from './schedule-dialog';
+import { PREVIEW_DELAY_MS, ScheduleDialog } from './schedule-dialog';
 
 describe('ScheduleDialog', () => {
   let send: Mock;
   let close: Mock;
+  let preview: RunSchedulePreviewDto;
+
+  afterEach(() => vi.useRealTimers());
 
   async function create(schedule: RunScheduleDto | null) {
+    preview = { nextRuns: [], error: null };
     send = vi.fn(async (type: string, payload: { schedule: RunScheduleDto | null }) =>
-      type === 'runSchedule.get' ? schedule : payload.schedule,
+      type === 'runSchedule.get'
+        ? schedule
+        : type === 'runSchedule.preview'
+          ? preview
+          : payload.schedule,
     );
     close = vi.fn();
     TestBed.configureTestingModule({
@@ -30,58 +38,119 @@ describe('ScheduleDialog', () => {
     const button = (label: string) =>
       [...element.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)!;
     const input = (name: string) => element.querySelector(`[name="${name}"]`) as HTMLInputElement;
+    const type = (name: string, value: string) => {
+      input(name).value = value;
+      input(name).dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
     const submit = async () => {
       element.querySelector('form')!.dispatchEvent(new Event('submit'));
       await fixture.whenStable();
       fixture.detectChanges();
     };
-    return { fixture, element, button, input, submit };
+    const saved = () => send.mock.calls.find(([t]) => t === 'runSchedule.set')?.[1];
+    return { fixture, element, button, input, type, submit, saved };
   }
 
-  it('saves an interval in minutes', async () => {
-    const { fixture, input, submit } = await create(null);
+  it('saves an interval, counted from now or within hours on some days', async () => {
+    const { fixture, button, type, input, submit, saved } = await create(null);
 
-    input('every').value = '2';
-    input('every').dispatchEvent(new Event('input'));
-    fixture.detectChanges();
+    type('every', '2');
     await submit();
-
-    expect(send).toHaveBeenCalledWith('runSchedule.set', {
+    expect(saved()).toEqual({
       path: 'plans/a.run.yaml',
       schedule: { enabled: true, kind: 'interval', everyMinutes: 120 },
     });
-    expect(close).toHaveBeenCalledWith(true);
+
+    input('windowed').click();
+    fixture.detectChanges();
+    type('from', '08:00');
+    button('Sat').click();
+    fixture.detectChanges();
+    send.mockClear();
+    await submit();
+    expect(saved()!.schedule).toEqual({
+      enabled: true,
+      kind: 'interval',
+      everyMinutes: 120,
+      from: '08:00',
+      to: '18:00',
+      days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
+    });
   });
 
-  it('shows a weekly schedule with its next run, and saves the days picked', async () => {
-    const next = '2026-12-04T09:30:00Z';
-    const { fixture, element, button, input, submit } = await create({
+  it('shows and saves several times a day', async () => {
+    const { fixture, button, input, submit, saved } = await create({
       enabled: true,
-      kind: 'weekly',
-      at: '09:30',
+      kind: 'times',
+      times: ['08:30', '17:45'],
       days: ['mon', 'fri'],
-      nextRun: next,
     });
-    expect(input('at').value).toBe('09:30');
-    expect(element.textContent).toContain(`Next run: ${testDateTime(next)}`);
+    expect(input('time0').value).toBe('08:30');
     expect(button('Mon').getAttribute('aria-pressed')).toBe('true');
 
-    button('Wed').click();
-    button('Mon').click();
+    button('Add time').click();
+    fixture.detectChanges();
+    button('Every day').click();
     fixture.detectChanges();
     await submit();
 
-    expect(send).toHaveBeenCalledWith('runSchedule.set', {
-      path: 'plans/a.run.yaml',
-      schedule: { enabled: true, kind: 'weekly', at: '09:30', days: ['wed', 'fri'] },
+    expect(saved()!.schedule).toEqual({
+      enabled: true,
+      kind: 'times',
+      times: ['08:30', '17:45', '12:00'],
+      days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
     });
   });
 
-  it('refuses a week without days', async () => {
-    const { fixture, element, button, submit } = await create({
+  it('saves a minute past chosen hours', async () => {
+    const { fixture, element, button, type, submit, saved } = await create(null);
+
+    button('Hourly').click();
+    fixture.detectChanges();
+    type('minute', '5');
+    (element.querySelector('[aria-label="Hour 13"]') as HTMLElement).click();
+    fixture.detectChanges();
+    await submit();
+
+    expect(saved()!.schedule).toEqual({
       enabled: true,
-      kind: 'weekly',
-      at: '09:30',
+      kind: 'hours',
+      minute: 5,
+      hours: [9, 13],
+      days: ['mon', 'tue', 'wed', 'thu', 'fri'],
+    });
+  });
+
+  it('previews the next runs of a cron expression, or why it is invalid', async () => {
+    const { fixture, element, button, type } = await create(null);
+    vi.useFakeTimers();
+    button('Cron').click();
+    fixture.detectChanges();
+
+    preview = { nextRuns: ['2026-12-04T09:30:00Z'], error: null };
+    type('cron', '30 9 * * fri');
+    await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS);
+    fixture.detectChanges();
+    expect(send).toHaveBeenCalledWith('runSchedule.preview', {
+      schedule: { enabled: true, kind: 'cron', cron: '30 9 * * fri' },
+    });
+    expect(element.querySelector('[data-preview]')?.textContent).toContain(
+      testDateTime('2026-12-04T09:30:00Z'),
+    );
+
+    preview = { nextRuns: [], error: 'A cron expression has five fields.' };
+    type('cron', '30 9');
+    await vi.advanceTimersByTimeAsync(PREVIEW_DELAY_MS);
+    fixture.detectChanges();
+    expect(element.querySelector('[data-preview]')?.textContent).toContain('five fields');
+  });
+
+  it('refuses days left empty', async () => {
+    const { fixture, element, button, submit, saved } = await create({
+      enabled: true,
+      kind: 'times',
+      times: ['09:30'],
       days: ['mon'],
     });
 
@@ -90,7 +159,7 @@ describe('ScheduleDialog', () => {
     await submit();
 
     expect(element.textContent).toContain('Pick at least one day.');
-    expect(send).not.toHaveBeenCalledWith('runSchedule.set', expect.anything());
+    expect(saved()).toBeUndefined();
   });
 
   it('removes the schedule', async () => {

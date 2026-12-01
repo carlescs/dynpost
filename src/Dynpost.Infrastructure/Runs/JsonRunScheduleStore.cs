@@ -11,13 +11,17 @@ namespace Dynpost.Infrastructure.Runs;
 
 /// <summary>
 /// Keeps the schedules of the workspace's run plans in <c>.dynpost/schedules.json</c>, which is
-/// git-ignored, keyed by plan path. Entries that can't be read are skipped.
+/// git-ignored, keyed by plan path. Entries that can't be read are skipped. Entries written before
+/// schedules had kinds (an interval, or <c>at</c> one time on some days) are still read.
 /// </summary>
 /// <example>
 /// <code>
 /// {
-///   "plans/checkout-smoke.run.yaml": { "enabled": true, "everyMinutes": 30, "since": "2026-12-01T09:00:00+00:00" },
-///   "plans/nightly.run.yaml": { "enabled": true, "at": "02:30", "days": ["mon", "tue"], "since": "2026-12-01T09:00:00+00:00" }
+///   "plans/checkout-smoke.run.yaml": { "enabled": true, "kind": "interval", "everyMinutes": 30, "since": "2026-12-01T09:00:00+00:00" },
+///   "plans/office-hours.run.yaml": { "enabled": true, "kind": "interval", "everyMinutes": 15, "from": "09:00", "to": "18:00", "days": ["mon", "fri"], "since": "…" },
+///   "plans/nightly.run.yaml": { "enabled": true, "kind": "times", "times": ["02:30", "14:30"], "days": ["mon", "tue"], "since": "…" },
+///   "plans/hourly.run.yaml": { "enabled": true, "kind": "hours", "minute": 5, "hours": [9, 13, 17], "days": ["mon"], "since": "…" },
+///   "plans/cron.run.yaml": { "enabled": true, "kind": "cron", "cron": "*/10 9-17 * * 1-5", "since": "…" }
 /// }
 /// </code>
 /// </example>
@@ -69,8 +73,10 @@ public sealed class JsonRunScheduleStore : IRunScheduleStore
                 continue;
             }
 
-            var kind = entry.EveryMinutes is not null ? RunSchedules.Interval : RunSchedules.Weekly;
-            var rule = RunSchedules.ParseRule(new RunScheduleDto(entry.Enabled, kind, entry.EveryMinutes, entry.At, entry.Days));
+            var kind = entry.Kind ?? (entry.EveryMinutes is not null ? RunSchedules.Interval : RunSchedules.Times);
+            var times = entry.Times ?? (entry.At is null ? null : [entry.At]);
+            var rule = RunSchedules.ParseRule(new RunScheduleDto(
+                entry.Enabled, kind, entry.EveryMinutes, entry.From, entry.To, times, entry.Minute, entry.Hours, entry.Days, entry.Cron));
             if (rule.IsSuccess)
             {
                 schedules[path] = new RunSchedule(rule.Value, entry.Enabled, entry.Since ?? DateTimeOffset.UnixEpoch);
@@ -89,7 +95,8 @@ public sealed class JsonRunScheduleStore : IRunScheduleStore
         foreach (var (path, schedule) in schedules)
         {
             var dto = RunSchedules.ToDto(schedule, schedule.Since, TimeZoneInfo.Utc);
-            stored[path] = new Entry(schedule.Enabled, dto.EveryMinutes, dto.At, dto.Days, schedule.Since);
+            stored[path] = new Entry(
+                schedule.Enabled, dto.Kind, dto.EveryMinutes, dto.From, dto.To, dto.Times, dto.Minute, dto.Hours, dto.Days, dto.Cron, null, schedule.Since);
         }
 
         try
@@ -110,10 +117,18 @@ public sealed class JsonRunScheduleStore : IRunScheduleStore
         }
     }
 
+    /// <param name="At">The one time of day of schedules saved before they had kinds; read, never written.</param>
     private sealed record Entry(
         bool Enabled,
+        string? Kind,
         int? EveryMinutes,
-        string? At,
+        string? From,
+        string? To,
+        IReadOnlyList<string>? Times,
+        int? Minute,
+        IReadOnlyList<int>? Hours,
         IReadOnlyList<string>? Days,
+        string? Cron,
+        string? At,
         DateTimeOffset? Since);
 }
