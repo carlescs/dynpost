@@ -843,6 +843,37 @@ export interface RunPlanFileDto {
   error: string | null;
   /** Whether the file is kept on this computer only, never committed. */
   localOnly?: boolean;
+  /** Whether the plan has a schedule that is on. */
+  scheduled?: boolean;
+}
+
+/**
+ * When a plan runs on its own, in the background: every `everyMinutes` (`interval`), or at `at`
+ * (`HH:mm`, the computer's time) on `days` (`weekly`). Kept on this computer only.
+ */
+export interface RunScheduleDto {
+  enabled: boolean;
+  kind: 'interval' | 'weekly';
+  everyMinutes?: number | null;
+  at?: string | null;
+  /** `mon`, `tue`, … `sun`. */
+  days?: string[] | null;
+  /** When the plan runs next (ISO 8601); `null` when the schedule is off. Set by the host. */
+  nextRun?: string | null;
+}
+
+/** What happened to a scheduled run (`run.scheduled` event). */
+export interface ScheduledRunNotice {
+  path: string;
+  planName: string;
+  /** The run, to show its results; `null` when it didn't start. */
+  runId: string | null;
+  state: 'started' | 'completed' | 'cancelled' | 'failed' | 'notStarted';
+  /** Whether a completed run met its thresholds; `null` otherwise or when it has none. */
+  passed: boolean | null;
+  message: string;
+  /** A short headline, such as "Checkout smoke passed". */
+  title: string;
 }
 
 /** Whether a request, environment or run plan file is shared through git. */
@@ -1098,6 +1129,13 @@ export interface BridgeMessages {
   'run.compare': {
     payload: { baselineRunId: string; runId: string };
     result: RunComparisonDto;
+  };
+  /** The schedule of a run plan, or `null` when it has none. */
+  'runSchedule.get': { payload: { path: string }; result: RunScheduleDto | null };
+  /** Sets the schedule of a run plan; `null` removes it. */
+  'runSchedule.set': {
+    payload: { path: string; schedule: RunScheduleDto | null };
+    result: RunScheduleDto | null;
   };
   /** Shows a folder picker and opens the chosen folder; `null` when cancelled. */
   /** Reads the per-user settings (kept in the host's settings file). */
@@ -1495,6 +1533,10 @@ export interface BridgeEvents {
   'workspace.changed': { paths: string[] };
   /** A load run of the plan at `path` started outside the UI (an AI assistant, through the MCP server). */
   'run.started': { path: string; runId: string };
+  /** A scheduled run started, ended or couldn't start. */
+  'run.scheduled': ScheduledRunNotice;
+  /** The user clicked the system notification of a run: show it in its plan's tab. */
+  'run.open': { path: string; runId: string };
   /**
    * Something outside the UI (an AI assistant) asks to open a workspace file in a tab: a request,
    * a run plan or an environment (whose `id` is its file name; for the others it is the path).

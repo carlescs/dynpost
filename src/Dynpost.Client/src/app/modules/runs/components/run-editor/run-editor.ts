@@ -1,7 +1,9 @@
-import { Component, inject, input, signal } from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 import { FaIconComponent } from '@fortawesome/angular-fontawesome';
 import {
   faChartColumn,
+  faClock,
   faCode,
   faCompress,
   faExpand,
@@ -12,6 +14,7 @@ import {
   faTrash,
 } from '@fortawesome/free-solid-svg-icons';
 import { CodeEditor } from '../../../../components/code-editor/code-editor';
+import { Dialogs } from '../../../../services/dialogs';
 import {
   RunPlanDraft,
   RunStore,
@@ -23,6 +26,7 @@ import { RunHistory } from '../run-history/run-history';
 import { RunPlanForm } from '../run-plan-form/run-plan-form';
 import { RunResults } from '../run-results/run-results';
 import { RunSamples } from '../run-samples/run-samples';
+import type { ScheduleDialogData } from '../schedule-dialog/schedule-dialog';
 
 /** The two zones of the editor: the plan, and the results of its run. */
 export type RunEditorZone = 'plan' | 'results';
@@ -49,6 +53,12 @@ export class RunEditor {
   readonly draft = input.required<RunPlanDraft>();
 
   protected readonly store = inject(RunStore);
+  private readonly dialogs = inject(Dialogs);
+  protected readonly faClock = faClock;
+  /** Whether the plan has a schedule that is on. */
+  protected readonly scheduled = computed(
+    () => !!this.store.plans().find((plan) => plan.path === this.draft().path)?.scheduled,
+  );
   protected readonly isDirty = isRunPlanDirty;
   protected readonly isRunning = isRunPlanRunning;
   protected readonly faPlay = faPlay;
@@ -70,6 +80,17 @@ export class RunEditor {
 
   protected toggleMaximized(zone: RunEditorZone): void {
     this.maximized.update((current) => (current === zone ? null : zone));
+  }
+
+  /** Edits when the plan runs on its own; the plans are re-read once it is saved or removed. */
+  protected async editSchedule(): Promise<void> {
+    const path = this.draft().path;
+    // Loaded on first use, to keep it out of the initial bundle.
+    const { ScheduleDialog } = await import('../schedule-dialog/schedule-dialog');
+    const ref = this.dialogs.open<boolean, ScheduleDialogData>(ScheduleDialog, {
+      data: { path, name: this.store.nameOf(path) },
+    });
+    if (await firstValueFrom(ref.closed)) await this.store.refresh();
   }
 
   /** Shows the table of requests and responses. */

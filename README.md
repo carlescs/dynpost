@@ -20,7 +20,7 @@ With Dynpost you can:
 - **Sync with git** — status, diffs, commit, pull, push, branches, stashes and worktrees, with
   clear reporting of merge conflicts, using your existing git setup.
 - **Load test** — `*.run.yaml` plans that send requests from concurrent
-  virtual users, with live statistics and pass/fail thresholds.
+  virtual users, with live statistics and pass/fail thresholds, on demand or on a schedule.
 - **Bring your collections** — import from Postman, Insomnia, HAR,
   OpenAPI/Swagger, JMeter and cURL; export for Postman, Insomnia, OpenAPI and HAR.
 - **Work with an AI assistant** — an optional, built-in MCP server lets Claude
@@ -120,8 +120,9 @@ until you allow it in *System Settings* → *Privacy & Security*.
       merge conflicts
 - [x] Load runner: `*.run.yaml` plans that send requests from concurrent
       virtual users, with live statistics, pass/fail thresholds and comparison
-      of two runs (see
-      [Load runs](#load-runs))
+      of two runs, and schedules that run plans in the background with a notification
+      linking to the results (see [Load runs](#load-runs) and
+      [Scheduled runs](#scheduled-runs))
 - [x] Import from cURL, and copy requests as cURL (see [cURL](#curl))
 - [x] Import from Postman, Insomnia, HAR, OpenAPI/Swagger and JMeter test
       plans; export for Postman, Insomnia, OpenAPI 3.0 and HAR
@@ -157,7 +158,7 @@ my-api/
 │       └── checkout-smoke.run.yaml
 ├── uploads/                # anything else is yours: body files, data files, notes
 │   └── report.pdf
-└── .dynpost/               # local only, git-ignored: secrets, cookies, captured values, OAuth 2.0 tokens, history, UI state
+└── .dynpost/               # local only, git-ignored: secrets, cookies, captured values, OAuth 2.0 tokens, history, run schedules, UI state
 ```
 
 Requests and their collection folders live in `requests/`, run plans in
@@ -1267,6 +1268,34 @@ error. A plan can use up to 5000 threads (each keeps at most one connection busy
 at a time); a run over 200 threads needs confirmation. Not yet supported:
 CSV/JSON/HTML export, per-thread cookie jars and folder bodies for multipart
 `form` requests.
+
+### Scheduled runs
+
+A plan can run on its own, in the background. Press **Schedule** in the plan's tab and choose
+**Every** so many minutes or hours (counted from when you save the schedule), or **At** a time of
+day (the computer's time) on some days of the week; the dialog shows the next run. Untick **Run
+this plan on a schedule** to pause it without losing it, or press **Remove schedule**. A scheduled
+plan has a clock next to it in the **Load runs** view.
+
+Scheduled plans run like the **Run** button runs them (a run over 200 threads needs no
+confirmation: scheduling it was the go-ahead), while Dynpost has the workspace open, also when
+its window is hidden in the [system tray](#running-in-the-system-tray). Times missed while Dynpost
+is closed, or while another workspace is open, are skipped rather than caught up, and a plan still
+running when it is due again isn't started twice. Each run is saved with the plan's other runs,
+and an open tab of the plan follows it live.
+
+When a scheduled run starts, ends, or can't start, Dynpost shows a notification in the corner of
+the window with the outcome (requests, error rate, p95 and how the thresholds went) and a **View
+results** link that opens the plan's tab on that run. Failures stay until you dismiss them. While
+the window isn't in front, the system shows the outcome too: a notification from the tray icon on
+Windows (the icon appears while it shows, even if the tray is off), and a desktop notification
+through `notify-send` on Linux (from `libnotify-bin`; clicking it needs libnotify 0.7.10 or later).
+Clicking it brings the window back with the results. macOS gets the in-app notification only, for
+now.
+
+Schedules are a choice of this computer, not of everyone who shares the plan: they are kept in the
+git-ignored `.dynpost/schedules.json`, by plan path, and follow a plan when it is renamed or moved
+(and go when it is deleted).
 
 ## Import and export
 

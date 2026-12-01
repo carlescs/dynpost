@@ -127,4 +127,8 @@
     }
   </main>
 </div>
+<!-- Loaded once there is something to show, to keep it out of the initial bundle. -->
+@defer (when notifications.notices().length) {
+  <app-notifications />
+}
 <app-window-edges />

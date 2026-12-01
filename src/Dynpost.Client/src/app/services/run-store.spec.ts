@@ -1,6 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 import { Mock } from 'vitest';
-import { ERROR_CODES, RunComparisonDto, RunResultDto, RunSummaryDto } from '../models/messages';
+import {
+  ERROR_CODES,
+  RunComparisonDto,
+  RunResultDto,
+  RunSummaryDto,
+  ScheduledRunNotice,
+} from '../models/messages';
+import { NotificationStore } from './notification-store';
 import { Bridge, BridgeError } from './bridge';
 import { RunStore, isRunPlanDirty } from './run-store';
 import { WorkspaceStore } from './workspace-store';
@@ -480,6 +487,55 @@ describe('RunStore', () => {
       ).toBe(false);
       expect(store.draft()?.run?.runId).toBe('mine');
       handlers['run.progress'] = () => result({ runId: 'mine' });
+    });
+  });
+
+  describe('scheduled runs', () => {
+    const notice = (patch: Partial<ScheduledRunNotice> = {}): ScheduledRunNotice => ({
+      path: 'a.run.yaml',
+      planName: 'A',
+      runId: 'sched',
+      state: 'completed',
+      passed: true,
+      message: '10 requests, 0% errors, p95 12 ms.',
+      title: 'A passed',
+      ...patch,
+    });
+
+    it('tells the user, with a link that shows the run in its plan', async () => {
+      handlers['run.progress'] = () => result({ runId: 'sched' });
+      const notifications = TestBed.inject(NotificationStore);
+
+      await store.scheduled(notice());
+
+      const [shown] = notifications.notices();
+      expect(shown).toMatchObject({ tone: 'success', title: 'A passed', key: 'a.run.yaml' });
+      expect(shown.action?.label).toBe('View results');
+      notifications.follow(shown);
+      await vi.waitFor(() => expect(store.draft()?.run?.runId).toBe('sched'));
+      expect(store.draft()?.path).toBe('a.run.yaml');
+      handlers['run.progress'] = () => result();
+    });
+
+    it('shows failures until dismissed, and opens the plan of a run that did not start', async () => {
+      const notifications = TestBed.inject(NotificationStore);
+
+      await store.scheduled(notice({ state: 'notStarted', runId: null, title: 'A didn’t run' }));
+
+      const [shown] = notifications.notices();
+      expect(shown.tone).toBe('error');
+      expect(shown.action?.label).toBe('Open the plan');
+    });
+
+    it('follows a scheduled run live in the plan’s open tab', async () => {
+      await store.open('a.run.yaml');
+      handlers['run.progress'] = () => result({ runId: 'sched', state: 'running' });
+
+      await store.scheduled(notice({ state: 'started', passed: null }));
+
+      expect(store.draft()?.run).toMatchObject({ runId: 'sched', state: 'running' });
+      expect(TestBed.inject(NotificationStore).notices()[0].tone).toBe('info');
+      handlers['run.progress'] = () => result();
     });
   });
 

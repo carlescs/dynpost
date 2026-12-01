@@ -28,6 +28,13 @@ internal abstract class TrayIcon
     /// <returns>Whether the icon was added.</returns>
     public abstract bool Show(PhotinoWindow window, TrayMenu menu);
 
+    /// <summary>
+    /// Shows a notification from the shown icon (a balloon or toast). Clicking it calls
+    /// <paramref name="clicked"/>; <paramref name="ended"/> is called once it is gone, clicked or not.
+    /// </summary>
+    /// <returns>Whether this tray can show it; <see langword="false"/> by default.</returns>
+    public virtual bool Notify(string title, string text, Action clicked, Action ended) => false;
+
     /// <summary>Removes the icon; does nothing when it isn't shown.</summary>
     public abstract void Remove();
 

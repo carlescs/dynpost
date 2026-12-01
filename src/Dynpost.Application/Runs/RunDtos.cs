@@ -1,7 +1,8 @@
 namespace Dynpost.Application.Runs;
 
 /// <param name="LocalOnly">Whether the file is kept on this computer only, never committed.</param>
-public sealed record RunPlanFileDto(string Path, string? Name, string? Error, bool LocalOnly = false);
+/// <param name="Scheduled">Whether the plan has a schedule that is on (see <see cref="RunScheduler"/>).</param>
+public sealed record RunPlanFileDto(string Path, string? Name, string? Error, bool LocalOnly = false, bool Scheduled = false);
 
 /// <summary>A plan file open for editing: its text, and why it can't be run yet (if so).</summary>
 public sealed record RunPlanDocumentDto(string Path, string Yaml, string? Error);

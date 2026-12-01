@@ -1,0 +1,37 @@
+@if (store.notices().length) {
+  <div
+    class="pointer-events-none fixed right-4 bottom-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2"
+    aria-live="polite"
+  >
+    @for (notice of store.notices(); track notice.id) {
+      <div
+        class="adaptive pointer-events-auto flex items-start gap-2 rounded-lg border border-slate-300 bg-white p-3 text-sm text-slate-800 shadow-lg"
+        [attr.role]="notice.tone === 'error' ? 'alert' : 'status'"
+      >
+        <fa-icon class="mt-0.5" [class]="colors[notice.tone]" [icon]="icons[notice.tone]" />
+        <div class="min-w-0 flex-1">
+          <p class="font-semibold break-words">{{ notice.title }}</p>
+          <p class="break-words text-slate-600">{{ notice.message }}</p>
+          @if (notice.action; as action) {
+            <button
+              type="button"
+              class="mt-1 text-sky-700 hover:underline"
+              (click)="store.follow(notice)"
+            >
+              {{ action.label }}
+            </button>
+          }
+        </div>
+        <button
+          type="button"
+          class="flex size-5 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          title="Dismiss"
+          aria-label="Dismiss notification"
+          (click)="store.dismiss(notice.id)"
+        >
+          <fa-icon [icon]="faXmark" />
+        </button>
+      </div>
+    }
+  </div>
+}

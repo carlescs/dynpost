@@ -15,8 +15,10 @@ internal sealed class Win32Tray : TrayIcon
     private const string ClassName = "DynpostTrayWindow";
     private const uint IconId = 1;
     private const uint CallbackMessage = 0x8000 + 1; // WM_APP + 1
-    private const uint NimAdd = 0, NimDelete = 2;
-    private const uint NifMessage = 0x1, NifIcon = 0x2, NifTip = 0x4;
+    private const uint NimAdd = 0, NimModify = 1, NimDelete = 2;
+    private const uint NifMessage = 0x1, NifIcon = 0x2, NifTip = 0x4, NifInfo = 0x10;
+    private const uint NiifInfo = 0x1;
+    private const uint NinBalloonHide = 0x0403, NinBalloonTimeout = 0x0404, NinBalloonUserClick = 0x0405;
     private const uint WmNull = 0x0000, WmLButtonUp = 0x0202, WmRButtonUp = 0x0205, WmContextMenu = 0x007B;
     private const uint MfString = 0x0, MfSeparator = 0x800;
     private const uint TpmRightButton = 0x2, TpmReturnCmd = 0x100, TpmNoNotify = 0x80;
@@ -29,6 +31,7 @@ internal sealed class Win32Tray : TrayIcon
     private IntPtr _icon;
     private uint _taskbarCreated;
     private TrayMenu? _menu;
+    private (Action Clicked, Action Ended)? _balloon;
     // Kept in a field so the delegate Windows calls is never collected.
     private WndProc? _proc;
 
@@ -67,7 +70,42 @@ internal sealed class Win32Tray : TrayIcon
         var data = IconData();
         Shell_NotifyIcon(NimDelete, ref data);
         _menu = null;
+        EndBalloon();
     }
+
+    public override bool Notify(string title, string text, Action clicked, Action ended)
+    {
+        if (_menu is null)
+        {
+            return false;
+        }
+
+        // Only one balloon shows at a time: a new one replaces the last.
+        EndBalloon();
+        var data = IconData();
+        data.Flags = NifInfo;
+        data.InfoTitle = Truncate(title, 63);
+        data.Info = Truncate(text, 255);
+        data.InfoFlags = NiifInfo;
+        if (!Shell_NotifyIcon(NimModify, ref data))
+        {
+            return false;
+        }
+
+        _balloon = (clicked, ended);
+        return true;
+    }
+
+    private void EndBalloon()
+    {
+        if (_balloon is { } balloon)
+        {
+            _balloon = null;
+            balloon.Ended();
+        }
+    }
+
+    private static string Truncate(string text, int length) => text.Length <= length ? text : text[..(length - 1)] + "…";
 
     public override void HideWindow(PhotinoWindow window) => ShowWindow(window.WindowHandle, SwHide);
 
@@ -131,6 +169,15 @@ internal sealed class Win32Tray : TrayIcon
                 case WmRButtonUp:
                 case WmContextMenu:
                     ShowMenu(hwnd, menu);
+                    break;
+                case NinBalloonUserClick:
+                    var clicked = _balloon?.Clicked;
+                    EndBalloon();
+                    clicked?.Invoke();
+                    break;
+                case NinBalloonTimeout:
+                case NinBalloonHide:
+                    EndBalloon();
                     break;
             }
 

@@ -33,6 +33,7 @@ describe('WorkspaceSync', () => {
       refresh: vi.fn().mockResolvedValue(undefined),
       reloadFromDisk: vi.fn().mockResolvedValue(undefined),
       followStarted: vi.fn().mockResolvedValue(undefined),
+      scheduled: vi.fn().mockResolvedValue(undefined),
       open: vi.fn().mockResolvedValue(undefined),
     };
     const compare = { reload: vi.fn().mockResolvedValue(undefined) };
@@ -144,12 +145,31 @@ describe('WorkspaceSync', () => {
     expect(git.refreshInBackground).not.toHaveBeenCalled();
   });
 
+  it('tells about scheduled runs and shows the run a system notification asks for', () => {
+    const { emit, runs } = setup();
+    const notice: BridgeEvents['run.scheduled'] = {
+      path: 'plans/smoke.run.yaml',
+      planName: 'Smoke',
+      runId: 'run-1',
+      state: 'completed',
+      passed: true,
+      message: '10 requests, 0% errors, p95 12 ms. Thresholds passed.',
+      title: 'Smoke passed',
+    };
+
+    emit('run.scheduled', notice);
+    emit('run.open', { path: 'plans/smoke.run.yaml', runId: 'run-1' });
+
+    expect(runs.scheduled).toHaveBeenCalledWith(notice);
+    expect(runs.followStarted).toHaveBeenCalledWith('plans/smoke.run.yaml', 'run-1');
+  });
+
   it('stops listening when the app is destroyed', () => {
     const { stop } = setup();
 
     TestBed.resetTestingModule();
 
-    expect(stop).toHaveBeenCalledTimes(5);
+    expect(stop).toHaveBeenCalledTimes(7);
   });
 
   describe('files changed on disk', () => {

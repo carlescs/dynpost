@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Dynpost.Application.Runs;
 using Dynpost.Application.Workspaces;
 
 namespace Dynpost.Desktop.Bridge;
@@ -38,6 +39,14 @@ internal sealed class HostEvents
     /// <summary>A run of the plan at <paramref name="planPath"/> started outside the UI, so the UI can follow it.</summary>
     public Task RunStartedAsync(string planPath, string runId) =>
         SendAsync(BridgeEventTypes.RunStarted, new RunStartedEvent(planPath, runId));
+
+    /// <summary>A scheduled run started, ended or couldn't start.</summary>
+    public Task RunScheduledAsync(ScheduledRunNotice notice) =>
+        SendAsync(BridgeEventTypes.RunScheduled, notice);
+
+    /// <summary>The user asked, outside the UI, to see a run of the plan at <paramref name="planPath"/>.</summary>
+    public Task RunOpenAsync(string planPath, string runId) =>
+        SendAsync(BridgeEventTypes.RunOpen, new RunStartedEvent(planPath, runId));
 
     /// <summary>Something outside the UI asked it to open a workspace file in a tab.</summary>
     public Task OpenRequestedAsync(WorkspaceItemDto item) =>

@@ -105,6 +105,24 @@ internal static class Program
         services.GetRequiredService<WatchWorkingTree>().Start(
             () => _ = events.GitChangedAsync(),
             paths => _ = events.FilesChangedAsync(paths));
+        // Scheduled load runs start in the background; the UI shows each one, and the system tells
+        // the user too while the window isn't in front. Clicking either shows the run's results.
+        var notifications = services.GetRequiredService<SystemNotifications>();
+        notifications.Attach(window);
+        services.GetRequiredService<RunScheduler>().Start(notice =>
+        {
+            _ = events.RunScheduledAsync(notice);
+            if (notice.State != "started")
+            {
+                notifications.Show(notice.Title, notice.Message, () =>
+                {
+                    if (notice.RunId is { } runId)
+                    {
+                        _ = events.RunOpenAsync(notice.Path, runId);
+                    }
+                });
+            }
+        });
         // Off unless the user turned it on; a failure to start is shown in its settings.
         _ = services.GetRequiredService<StartMcpServer>().ExecuteAsync();
 
@@ -154,6 +172,12 @@ internal static class Program
             .AddSingleton<IRunBodyReader, FolderRunBodyReader>()
             .AddSingleton<IRunStore, JsonRunStore>()
             .AddSingleton<RunRegistry>()
+            .AddSingleton<IRunScheduleStore, JsonRunScheduleStore>()
+            .AddSingleton<StartScheduledRun>(provider =>
+                (path, cancellationToken) => provider.GetRequiredService<StartRun>().ExecuteAsync(path, confirmLarge: true, cancellationToken))
+            .AddSingleton<RunScheduler>()
+            .AddTransient<GetRunSchedule>()
+            .AddTransient<SetRunSchedule>()
             .AddSingleton<IExternalFiles, LocalExternalFiles>()
             .AddSingleton<ICollectionImporter, CollectionImporter>()
             .AddSingleton<ICurlConverter, CurlConverter>()
@@ -182,6 +206,7 @@ internal static class Program
             .AddTransient<SetActivityOrder>()
             .AddTransient<SetTitleBar>()
             .AddSingleton<WindowTray>()
+            .AddSingleton<SystemNotifications>()
             .AddSingleton<ISystemTray>(provider => provider.GetRequiredService<WindowTray>())
             .AddTransient<SetTraySettings>()
             .AddTransient<StartSystemTray>()

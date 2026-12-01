@@ -203,6 +203,10 @@ internal static class BridgeHandlers
                 async (p, ct) => NoValue(await Use<ClearRuns>().ExecuteAsync(p.Path, ct)))
             .Register<CompareRunsPayload, RunComparisonDto>(BridgeMessageTypes.RunCompare,
                 (p, ct) => Use<CompareRuns>().ExecuteAsync(p.BaselineRunId, p.RunId, ct))
+            .Register<RunPlanPathPayload, RunScheduleDto?>(BridgeMessageTypes.RunScheduleGet,
+                (p, ct) => Use<GetRunSchedule>().ExecuteAsync(p.Path, ct))
+            .Register<SetRunSchedulePayload, RunScheduleDto?>(BridgeMessageTypes.RunScheduleSet,
+                (p, ct) => Use<SetRunSchedule>().ExecuteAsync(p.Path, p.Schedule, ct))
             .Register<CookieJarPayload, IReadOnlyList<CookieDto>>(BridgeMessageTypes.CookieList,
                 (p, ct) => Use<ListCookies>().ExecuteAsync(p.Environment, ct))
             .Register<DeleteCookiePayload, IReadOnlyList<CookieDto>>(BridgeMessageTypes.CookieDelete,

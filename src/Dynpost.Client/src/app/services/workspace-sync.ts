@@ -16,7 +16,7 @@ import { CompareStore } from './compare-store';
  * changes to the git state. This re-reads what changed: the tree, the open requests, environments,
  * folder settings and run plans (reloading those without unsaved edits, and asking about those
  * with), the plans and their runs, and the git status; it also follows the load runs an assistant
- * starts and opens the files it asks to show. The app shell injects it to start it.
+ * starts, tells about scheduled runs and opens the files and runs it is asked to show. The app shell injects it to start it.
  */
 @Injectable({ providedIn: 'root' })
 export class WorkspaceSync {
@@ -32,6 +32,12 @@ export class WorkspaceSync {
       this.bridge.on('workspace.changed', ({ paths }) => void this.apply(paths)),
       this.bridge.on('workspace.filesChanged', ({ paths }) => void this.reload(paths ?? undefined)),
       this.bridge.on('run.started', ({ path, runId }) => {
+        if (this.workspace.workspace()) void this.runs.followStarted(path, runId);
+      }),
+      this.bridge.on('run.scheduled', (notice) => {
+        if (this.workspace.workspace()) void this.runs.scheduled(notice);
+      }),
+      this.bridge.on('run.open', ({ path, runId }) => {
         if (this.workspace.workspace()) void this.runs.followStarted(path, runId);
       }),
       this.bridge.on('item.open', (item) => void this.open(item)),
