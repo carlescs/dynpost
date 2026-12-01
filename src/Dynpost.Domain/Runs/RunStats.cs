@@ -71,10 +71,10 @@ public sealed class StatsAccumulator
                 _errors,
                 _samples == 0 ? 0 : _min,
                 _samples == 0 ? 0 : _sum / _samples,
-                _histogram.Percentile(50),
-                _histogram.Percentile(90),
-                _histogram.Percentile(95),
-                _histogram.Percentile(99),
+                Percentile(50),
+                Percentile(90),
+                Percentile(95),
+                Percentile(99),
                 _max,
                 elapsed.TotalSeconds > 0 ? _samples / elapsed.TotalSeconds : 0,
                 _bytesSent,
@@ -83,6 +83,13 @@ public sealed class StatsAccumulator
                 new Dictionary<string, long>(_errorReasons));
         }
     }
+
+    /// <summary>
+    /// The histogram's estimate, kept within the exact min and max: a bucket's middle can lie outside
+    /// the samples in it, and a p95 above the max (or a median below the min) reads as a bug.
+    /// </summary>
+    private double Percentile(double percentile) =>
+        _samples == 0 ? 0 : Math.Clamp(_histogram.Percentile(percentile), _min, _max);
 }
 
 /// <summary>One second of the run, for the live chart.</summary>

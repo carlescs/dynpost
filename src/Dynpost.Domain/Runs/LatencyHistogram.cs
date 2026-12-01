@@ -1,8 +1,10 @@
 namespace Dynpost.Domain.Runs;
 
 /// <summary>
-/// A fixed-size latency histogram: exact up to 1 s of 1 ms buckets, then logarithmic buckets
-/// (about 3% error), so memory stays bounded however long a run lasts. Not thread-safe.
+/// A fixed-size latency histogram: 1 ms buckets up to 1 s, then logarithmic buckets about 3% wide,
+/// so memory stays bounded however long a run lasts. A percentile is reported as the middle of its
+/// bucket (within half a millisecond, or about 1.5%), never as one of its edges, so the error goes
+/// both ways rather than always up or always down. Not thread-safe.
 /// </summary>
 public sealed class LatencyHistogram
 {
@@ -35,11 +37,11 @@ public sealed class LatencyHistogram
             seen += _counts[i];
             if (seen >= rank)
             {
-                return UpperBound(i);
+                return Midpoint(i);
             }
         }
 
-        return UpperBound(_counts.Length - 1);
+        return Midpoint(_counts.Length - 1);
     }
 
     private static int Index(double ms)
@@ -62,17 +64,18 @@ public sealed class LatencyHistogram
 
     private static readonly int _lastIndex = LinearLimit + (Octaves * SubBuckets) - 1;
 
-    private static double UpperBound(int index)
+    /// <summary>The middle of the bucket at <paramref name="index"/>.</summary>
+    private static double Midpoint(int index)
     {
         if (index < LinearLimit)
         {
-            return index;
+            return index + 0.5;
         }
 
         var offset = index - LinearLimit;
         var octave = offset / SubBuckets;
         var sub = offset % SubBuckets;
         var start = LinearLimit * Math.Pow(2, octave);
-        return start + ((sub + 1) * start / SubBuckets);
+        return start + ((sub + 0.5) * start / SubBuckets);
     }
 }
