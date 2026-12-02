@@ -200,6 +200,26 @@ public class StartRunTests
         Assert.Equal([0L, 3L], run.Environments.Select(e => e.Stats.Errors));
     }
 
+    [Theory]
+    [InlineData(200, null)]
+    [InlineData(204, null)]
+    [InlineData(101, "HTTP 101")]
+    [InlineData(302, "HTTP 302")]
+    [InlineData(404, "HTTP 404")]
+    [InlineData(503, "HTTP 503")]
+    public async Task Execute_CountsStatusesOutside2xxAsErrorsWithoutAStatusAssertion(int status, string? error)
+    {
+        UsePlan(Plan(threads: 1, iterations: 1));
+        _repository.ReadRequestAsync(Root, Arg.Any<WorkspacePath>(), Arg.Any<CancellationToken>())
+            .Returns(new HttpRequestDefinition("Get", RequestMethod.Get, "https://api.test/users"));
+        _sender.SendAsync(Arg.Any<OutgoingRequest>(), Arg.Any<CancellationToken>()).Returns(Response(status));
+
+        var run = await RunToEndAsync((await Create().ExecuteAsync(PlanFile, false)).Value.RunId);
+
+        Assert.Equal(error is null ? 0 : 1, run.Total.Errors);
+        Assert.Equal(error, run.FailedSamples.SingleOrDefault()?.Error);
+    }
+
     [Fact]
     public async Task Execute_HasNoStatisticsByEnvironmentWithTheSelectedOne()
     {

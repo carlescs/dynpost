@@ -2,16 +2,26 @@ import { DecimalPipe } from '@angular/common';
 import { Component, computed, inject, input, output, signal } from '@angular/core';
 import { FaIconComponent } from '@fortawesome/angular-fontawesome';
 import {
+  IconDefinition,
   faBan,
   faCircleCheck,
   faCircleXmark,
   faCodeCompare,
   faSpinner,
   faTrash,
+  faTriangleExclamation,
 } from '@fortawesome/free-solid-svg-icons';
 import { RunSummaryDto } from '../../../../models/messages';
 import { RUN_STATE_LABELS, formatElapsed, formatMs } from '../../models/run-format';
 import { DateFormatStore } from '../../../../services/date-format-store';
+
+/** The icon of a run in the list, its color, the label of its line and the icon's tooltip. */
+interface Verdict {
+  icon: IconDefinition;
+  color: string;
+  label: string;
+  title?: string;
+}
 
 /**
  * The earlier runs of a plan, newest first; their p95 bars share one scale so runs compare. Each
@@ -118,13 +128,23 @@ export class RunHistory {
     if (chosen.length) this.remove.emit(chosen);
   }
 
-  /** A run is judged by its thresholds when it has a result, by how it ended otherwise. */
-  private verdict(run: RunSummaryDto) {
-    if (run.passed === true)
-      return { icon: faCircleCheck, color: 'text-emerald-700', label: 'Thresholds passed' };
+  /**
+   * A finished run's icon says whether any request failed (a red cross when its thresholds failed);
+   * a run that didn't finish shows how it ended. The label names the thresholds' verdict.
+   */
+  private verdict(run: RunSummaryDto): Verdict {
     if (run.passed === false)
       return { icon: faCircleXmark, color: 'text-rose-700', label: 'Thresholds failed' };
-    const label = RUN_STATE_LABELS[run.state];
+    const label = run.passed === true ? 'Thresholds passed' : RUN_STATE_LABELS[run.state];
+    if (run.state === 'completed')
+      return run.errors > 0
+        ? {
+            icon: faTriangleExclamation,
+            color: 'text-amber-600',
+            label,
+            title: 'Some requests failed',
+          }
+        : { icon: faCircleCheck, color: 'text-emerald-700', label, title: 'No errors' };
     switch (run.state) {
       case 'running':
         return { icon: faSpinner, color: 'text-sky-700', label };
@@ -132,8 +152,6 @@ export class RunHistory {
         return { icon: faBan, color: 'text-amber-700', label };
       case 'failed':
         return { icon: faCircleXmark, color: 'text-rose-700', label };
-      default:
-        return { icon: faCircleCheck, color: 'text-slate-500', label };
     }
   }
 }
