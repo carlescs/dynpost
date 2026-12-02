@@ -646,12 +646,12 @@ public sealed class StartRun(
 
     /// <summary>
     /// Why a response counts as an error: a failed assertion, or, when the request has no status
-    /// assertion, a 4xx/5xx status. <c>null</c> when it is fine.
+    /// assertion, a status outside 2xx. <c>null</c> when it is fine.
     /// </summary>
     internal static string? FailureReason(IReadOnlyList<RunAssertion> assertions, HttpResponseData response, string? body, double latencyMs)
     {
         var statusChecked = assertions.Any(a => a.Status.Count > 0);
-        if (!statusChecked && response.StatusCode >= 400)
+        if (!statusChecked && response.StatusCode is < 200 or >= 300)
         {
             return $"HTTP {response.StatusCode}";
         }

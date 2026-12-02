@@ -1263,8 +1263,8 @@ are read once when the run starts (at most 10 MB each); an empty or missing
 folder stops the run from starting. Each request of the run records the body
 file it sent.
 
-Without a `status` assertion, a response with status 400 or higher counts as an
-error. A plan can use up to 5000 threads (each keeps at most one connection busy
+Without a `status` assertion, a response whose status isn't 2xx (a 3xx left
+unfollowed, a 4xx or a 5xx) counts as an error. A plan can use up to 5000 threads (each keeps at most one connection busy
 at a time); a run over 200 threads needs confirmation. Not yet supported:
 CSV/JSON/HTML export, per-thread cookie jars and folder bodies for multipart
 `form` requests.
