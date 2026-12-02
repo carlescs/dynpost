@@ -70,6 +70,26 @@ describe('RunHistory', () => {
     expect(lines[2]).toContain('Stopped');
   });
 
+  it('marks finished runs by whether any request failed', () => {
+    const fixture = TestBed.createComponent(RunHistory);
+    fixture.componentRef.setInput('runs', [
+      summary({ runId: 'r3', errors: 3, errorPercent: 1.3 }),
+      summary({ runId: 'r2' }),
+      summary({ runId: 'r1', passed: false, errors: 3 }),
+      summary({ runId: 'r0', state: 'cancelled', passed: null, errors: 3 }),
+    ]);
+    fixture.detectChanges();
+    const icons = [
+      ...(fixture.nativeElement as HTMLElement).querySelectorAll('button[data-select] fa-icon'),
+    ].map((icon) => [icon.getAttribute('title'), icon.className.match(/text-\w+-\d+/)?.[0]]);
+    expect(icons).toEqual([
+      ['Some requests failed', 'text-amber-600'],
+      ['No errors', 'text-emerald-700'],
+      ['Thresholds failed', 'text-rose-700'],
+      ['Stopped', 'text-amber-700'],
+    ]);
+  });
+
   it('draws p95 bars on one scale', () => {
     const { buttons } = create();
     const widths = buttons.map(
