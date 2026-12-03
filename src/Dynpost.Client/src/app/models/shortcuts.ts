@@ -14,6 +14,7 @@ export type ShortcutAction =
   | 'environments'
   | 'runs'
   | 'git'
+  | 'settings'
   | 'help'
   | 'quit';
 
@@ -40,7 +41,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'openFolder', label: 'Open a workspace folder', keys: [{ key: 'o', mod: true }] },
   {
     action: 'close',
-    label: 'Close the tab, or the open diff or commit',
+    label: 'Close the tab, or the open settings, diff or commit',
     keys: [
       { key: 'w', mod: true },
       { key: 'F4', mod: true },
@@ -73,6 +74,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'environments', label: 'Environments', keys: [{ key: '2', mod: true }] },
   { action: 'runs', label: 'Load runs', keys: [{ key: '3', mod: true }] },
   { action: 'git', label: 'Source control', keys: [{ key: '4', mod: true }] },
+  { action: 'settings', label: 'Settings', keys: [{ key: ',', mod: true }] },
   { action: 'help', label: 'Keyboard shortcuts', keys: [{ key: 'F1' }] },
   { action: 'quit', label: 'Quit Dynpost', keys: [{ key: 'q', mod: true }], desktopOnly: true },
 ];

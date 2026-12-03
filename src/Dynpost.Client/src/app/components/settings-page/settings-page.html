@@ -1,0 +1,55 @@
+<header class="flex shrink-0 items-center gap-3 border-b border-slate-200 px-4 py-2">
+  <fa-icon class="text-slate-500" [icon]="faGear" />
+  <h1 id="settings-title" class="min-w-0 flex-1 truncate font-semibold">Settings</h1>
+  <button
+    type="button"
+    class="flex size-7 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+    title="Close settings"
+    aria-label="Close settings"
+    (click)="store.close()"
+  >
+    <fa-icon [icon]="faXmark" />
+  </button>
+</header>
+<div class="flex min-h-0 flex-1">
+  <nav
+    class="flex w-52 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-200 p-2 text-sm"
+    aria-labelledby="settings-title"
+  >
+    @for (section of sections; track section.id) {
+      <button
+        type="button"
+        class="flex items-center gap-2 rounded px-2 py-1.5 text-left"
+        [class]="
+          store.section() === section.id
+            ? 'bg-sky-100 font-medium text-sky-900'
+            : 'text-slate-700 hover:bg-slate-100'
+        "
+        [attr.aria-current]="store.section() === section.id ? 'page' : null"
+        [attr.data-section]="section.id"
+        (click)="store.section.set(section.id)"
+      >
+        <fa-icon class="w-4 text-slate-500" [icon]="section.icon" />
+        <span class="truncate">{{ section.label }}</span>
+      </button>
+    }
+  </nav>
+  <div class="min-w-0 flex-1 overflow-y-auto p-6 text-sm">
+    <div class="max-w-2xl">
+      @switch (store.section()) {
+        @case ('general') {
+          <app-general-settings />
+        }
+        @case ('history') {
+          <app-history-settings />
+        }
+        @case ('secrets') {
+          <app-secret-settings />
+        }
+        @case ('mcp') {
+          <app-mcp-settings />
+        }
+      }
+    </div>
+  </div>
+</div>

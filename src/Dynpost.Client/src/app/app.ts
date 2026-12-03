@@ -24,6 +24,8 @@ import { ConflictView } from './modules/git/components/conflict-view/conflict-vi
 import { DiffView } from './modules/git/components/diff-view/diff-view';
 import { CompareView } from './components/compare-view/compare-view';
 import { CompareStore } from './services/compare-store';
+import { SettingsPage } from './components/settings-page/settings-page';
+import { SettingsPageStore } from './services/settings-page-store';
 import { GitHistoryStore } from './services/git-history-store';
 import { GitStore } from './services/git-store';
 import { ActivityBar } from './components/activity-bar/activity-bar';
@@ -54,6 +56,7 @@ import { Bridge } from './services/bridge';
     CommitView,
     DiffView,
     CompareView,
+    SettingsPage,
     EnvironmentEditor,
     RunEditor,
     FolderEditor,
@@ -78,6 +81,7 @@ export class App implements OnInit {
   protected readonly runs = inject(RunStore);
   protected readonly folders = inject(FolderSettingsStore);
   protected readonly compare = inject(CompareStore);
+  protected readonly settings = inject(SettingsPageStore);
   protected readonly interchange = inject(InterchangeStore);
   protected readonly notifications = inject(NotificationStore);
   private readonly updates = inject(UpdateStore);

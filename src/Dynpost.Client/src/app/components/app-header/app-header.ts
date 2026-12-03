@@ -4,19 +4,14 @@ import {
   faChevronDown,
   faCircleArrowUp,
   faCircleInfo,
-  faClockRotateLeft,
   faCodeBranch,
-  faKey,
   faGear,
   faKeyboard,
-  faMoon,
   faFolderOpen,
   faLayerGroup,
   faMagnifyingGlass,
   faPaperPlane,
-  faRobot,
-  faRectangleXmark,
-  faRotate,
+  faSliders,
   faWindowMaximize,
   faWindowMinimize,
   faWindowRestore,
@@ -24,17 +19,14 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { AboutDialog } from '../about-dialog/about-dialog';
 import { openCloneDialog } from '../clone-dialog/open-clone-dialog';
-import { HistorySettingsDialog } from '../history-settings-dialog/history-settings-dialog';
-import { SecretSettingsDialog } from '../secret-settings-dialog/secret-settings-dialog';
-import { McpSettingsDialog } from '../mcp-settings-dialog/mcp-settings-dialog';
 import { ShortcutsDialog } from '../shortcuts-dialog/shortcuts-dialog';
 import { Dialogs } from '../../services/dialogs';
 import { EnvironmentStore } from '../../services/environment-store';
+import { SettingsPageStore } from '../../services/settings-page-store';
 import { environmentColor } from '../../models/environment-colors';
 import { Shortcuts } from '../../services/shortcuts';
 import { formatCombo } from '../../models/shortcuts';
 import { KeyComboView } from '../key-combo/key-combo';
-import { ThemeStore } from '../../services/theme-store';
 import { UpdateStore } from '../../services/update-store';
 import { WindowFrame } from '../../services/window-frame';
 import { WorkspaceStore } from '../../services/workspace-store';
@@ -62,7 +54,7 @@ export class AppHeader {
   protected readonly store = inject(WorkspaceStore);
   protected readonly environments = inject(EnvironmentStore);
   protected readonly updates = inject(UpdateStore);
-  protected readonly theme = inject(ThemeStore);
+  private readonly settings = inject(SettingsPageStore);
   protected readonly frame = inject(WindowFrame);
   private readonly dialogs = inject(Dialogs);
   protected readonly shortcuts = inject(Shortcuts);
@@ -81,10 +73,9 @@ export class AppHeader {
   );
   protected readonly faChevronDown = faChevronDown;
   protected readonly faGear = faGear;
+  protected readonly faSliders = faSliders;
+  protected readonly settingsCombo = { key: ',', mod: true };
   protected readonly faCircleInfo = faCircleInfo;
-  protected readonly faClockRotateLeft = faClockRotateLeft;
-  protected readonly faKey = faKey;
-  protected readonly faMoon = faMoon;
   protected readonly faKeyboard = faKeyboard;
   protected readonly faCircleArrowUp = faCircleArrowUp;
   protected readonly faPaperPlane = faPaperPlane;
@@ -95,20 +86,9 @@ export class AppHeader {
   protected readonly faFolderOpen = faFolderOpen;
   protected readonly faCodeBranch = faCodeBranch;
   protected readonly faXmark = faXmark;
-  protected readonly faRobot = faRobot;
-  protected readonly faRotate = faRotate;
-  /** The note under "Check for updates": why it is disabled, or what the last check found. */
-  protected readonly updateNote = computed(() =>
-    this.updates.supported() === false
-      ? { ok: true, message: 'Only installed copies can update themselves' }
-      : this.updates.checking()
-        ? null
-        : this.updates.lastCheck(),
-  );
   protected readonly faWindowMinimize = faWindowMinimize;
   protected readonly faWindowMaximize = faWindowMaximize;
   protected readonly faWindowRestore = faWindowRestore;
-  protected readonly faRectangleXmark = faRectangleXmark;
 
   constructor() {
     // Removing the last other recent workspace (or a reload finding none) leaves nothing to
@@ -147,19 +127,9 @@ export class AppHeader {
     void openCloneDialog(this.dialogs);
   }
 
-  protected showHistorySettings(): void {
+  protected showSettings(): void {
     this.menuOpen.set(false);
-    this.dialogs.open(HistorySettingsDialog, { ariaLabelledBy: 'history-settings-title' });
-  }
-
-  protected showSecretSettings(): void {
-    this.menuOpen.set(false);
-    this.dialogs.open(SecretSettingsDialog, { ariaLabelledBy: 'secret-settings-title' });
-  }
-
-  protected showMcpSettings(): void {
-    this.menuOpen.set(false);
-    this.dialogs.open(McpSettingsDialog, { ariaLabelledBy: 'mcp-settings-title' });
+    this.settings.show();
   }
 
   protected restartToUpdate(): void {
