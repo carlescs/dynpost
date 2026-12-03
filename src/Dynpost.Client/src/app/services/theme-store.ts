@@ -1,11 +1,13 @@
 import { DOCUMENT } from '@angular/common';
-import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
 import { Bridge } from './bridge';
 import { Theme } from '../models/messages';
 
 /**
- * The color theme. It is remembered by the host in the user's settings file. Dark mode is the
- * `dark` class on the root element, which re-maps the color palette in `tailwind.css`.
+ * The color theme: light, dark, or `system`, which follows the operating system's appearance (the
+ * webview's `prefers-color-scheme`) and changes with it. It is remembered by the host in the user's
+ * settings file. Dark mode is the `dark` class on the root element, which re-maps the color palette
+ * in `tailwind.css`.
  */
 @Injectable({ providedIn: 'root' })
 export class ThemeStore {
@@ -13,12 +15,24 @@ export class ThemeStore {
   private readonly document = inject(DOCUMENT);
 
   readonly theme = signal<Theme>('light');
-  readonly isDark = computed(() => this.theme() === 'dark');
+  /** Whether the operating system currently prefers a dark appearance. */
+  readonly systemDark = signal(false);
+  readonly isDark = computed(() => {
+    const theme = this.theme();
+    return theme === 'dark' || (theme === 'system' && this.systemDark());
+  });
   readonly monacoTheme = computed(() => (this.isDark() ? 'vs-dark' : 'vs'));
   private selection = 0;
   private saveQueue: Promise<void> = Promise.resolve();
 
   constructor() {
+    const query = this.document.defaultView?.matchMedia?.('(prefers-color-scheme: dark)');
+    if (query) {
+      this.systemDark.set(query.matches);
+      const onChange = (event: MediaQueryListEvent) => this.systemDark.set(event.matches);
+      query.addEventListener('change', onChange);
+      inject(DestroyRef).onDestroy(() => query.removeEventListener('change', onChange));
+    }
     effect(() => {
       this.document.documentElement.classList.toggle('dark', this.isDark());
     });
@@ -34,8 +48,7 @@ export class ThemeStore {
     }
   }
 
-  async setDark(dark: boolean): Promise<void> {
-    const theme = dark ? 'dark' : 'light';
+  async setTheme(theme: Theme): Promise<void> {
     const previous = this.theme();
     const selection = ++this.selection;
     this.theme.set(theme);

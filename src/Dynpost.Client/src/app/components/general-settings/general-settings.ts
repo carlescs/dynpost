@@ -1,6 +1,14 @@
 import { Component, computed, inject } from '@angular/core';
 import { FaIconComponent } from '@fortawesome/angular-fontawesome';
-import { faCircleArrowUp, faRotate } from '@fortawesome/free-solid-svg-icons';
+import {
+  IconDefinition,
+  faCircleArrowUp,
+  faDesktop,
+  faMoon,
+  faRotate,
+  faSun,
+} from '@fortawesome/free-solid-svg-icons';
+import { Theme } from '../../models/messages';
 import { ThemeStore } from '../../services/theme-store';
 import { UpdateStore } from '../../services/update-store';
 import { WindowFrame } from '../../services/window-frame';
@@ -20,6 +28,15 @@ export class GeneralSettings {
   protected readonly updates = inject(UpdateStore);
   protected readonly faRotate = faRotate;
   protected readonly faCircleArrowUp = faCircleArrowUp;
+  protected readonly themeOptions: readonly {
+    value: Theme;
+    label: string;
+    icon: IconDefinition;
+  }[] = [
+    { value: 'light', label: 'Light', icon: faSun },
+    { value: 'dark', label: 'Dark', icon: faMoon },
+    { value: 'system', label: 'System', icon: faDesktop },
+  ];
 
   /** The note under "Check for updates": why it is disabled, or what the last check found. */
   protected readonly updateNote = computed(() =>

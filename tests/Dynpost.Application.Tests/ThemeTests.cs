@@ -40,6 +40,28 @@ public class ThemeTests
     }
 
     [Fact]
+    public async Task SettingTheSystemTheme_SavesIt()
+    {
+        var result = await new SetTheme(_store).ExecuteAsync("system");
+
+        Assert.Equal(AppThemes.System, result.Value!.Theme);
+        _ = _store.Received(1).UpdateAsync(
+            Arg.Is<Func<AppSettings, AppSettings>>(update =>
+                update(new AppSettings("/work/api")) == new AppSettings("/work/api", "system")),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SavedSystemTheme_IsRead()
+    {
+        _store.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AppSettings("/work/api", AppThemes.System));
+
+        var result = await new GetAppSettings(_store).ExecuteAsync();
+
+        Assert.Equal(AppThemes.System, result.Value!.Theme);
+    }
+
+    [Fact]
     public async Task UnknownTheme_IsRejected()
     {
         var result = await new SetTheme(_store).ExecuteAsync("neon");

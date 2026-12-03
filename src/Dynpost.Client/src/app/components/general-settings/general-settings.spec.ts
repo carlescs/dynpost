@@ -27,14 +27,27 @@ describe('GeneralSettings', () => {
       b.textContent?.includes('for updates'),
     );
 
-  it('switches dark mode', () => {
-    const { switchNamed } = setup();
-    const setDark = vi.spyOn(TestBed.inject(ThemeStore), 'setDark').mockResolvedValue();
+  it('picks the light, dark or system theme', () => {
+    const { fixture, root } = setup();
+    const store = TestBed.inject(ThemeStore);
+    const setTheme = vi.spyOn(store, 'setTheme').mockResolvedValue();
+    const radio = (label: string) =>
+      [...root.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) =>
+        b.textContent?.includes(label),
+      )!;
 
-    expect(switchNamed('Dark mode')!.getAttribute('aria-checked')).toBe('false');
-    switchNamed('Dark mode')!.click();
+    expect(radio('Light').getAttribute('aria-checked')).toBe('true');
+    expect(radio('System').getAttribute('aria-checked')).toBe('false');
+    radio('System').click();
+    expect(setTheme).toHaveBeenCalledWith('system');
 
-    expect(setDark).toHaveBeenCalledWith(true);
+    store.theme.set('system');
+    fixture.detectChanges();
+    expect(radio('System').getAttribute('aria-checked')).toBe('true');
+    expect(root.querySelector('[data-theme-note]')).not.toBeNull();
+
+    radio('Dark').click();
+    expect(setTheme).toHaveBeenCalledWith('dark');
   });
 
   it('offers the system title bar in the desktop app', () => {

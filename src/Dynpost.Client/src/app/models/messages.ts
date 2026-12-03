@@ -773,7 +773,8 @@ export interface UpdateStatus {
   version?: string | null;
 }
 
-export type Theme = 'light' | 'dark';
+/** The color theme; `system` follows the operating system's light or dark appearance. */
+export type Theme = 'light' | 'dark' | 'system';
 
 /** The per-user settings the UI can change. */
 export interface AppSettingsDto {

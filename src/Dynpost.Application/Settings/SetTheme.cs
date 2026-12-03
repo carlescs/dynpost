@@ -11,7 +11,7 @@ public sealed class SetTheme(IAppSettingsStore store)
     {
         if (!AppThemes.IsValid(theme))
         {
-            return new Error(InvalidThemeCode, $"Unknown theme '{theme}'; use light or dark.");
+            return new Error(InvalidThemeCode, $"Unknown theme '{theme}'; use light, dark or system.");
         }
 
         var saved = await store.UpdateAsync(settings => settings with { Theme = theme }, cancellationToken);
