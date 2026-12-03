@@ -123,45 +123,4 @@
       }
     </div>
   }
-
-  @if (updates.canCheck) {
-    <h3 class="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">Updates</h3>
-    <p class="mb-3 text-xs text-slate-500">
-      Dynpost looks for a newer version when it starts and downloads it in the background; nothing
-      is installed until you restart it.
-    </p>
-    <div class="flex flex-wrap items-center gap-3">
-      @if (updates.readyVersion(); as version) {
-        <button
-          type="button"
-          class="flex items-center gap-2 rounded bg-emerald-600 px-3 py-1 text-white hover:bg-emerald-500 disabled:opacity-50"
-          [disabled]="updates.restarting()"
-          (click)="updates.restart()"
-        >
-          <fa-icon [icon]="faCircleArrowUp" /> Restart to update
-        </button>
-        <span class="text-xs text-slate-500">Dynpost {{ version }} is ready</span>
-      } @else {
-        <button
-          type="button"
-          class="flex items-center gap-2 rounded border border-slate-300 px-3 py-1 hover:bg-slate-100 disabled:opacity-50"
-          [disabled]="updates.checking() || updates.supported() === false"
-          [attr.aria-describedby]="updateNote() ? 'update-check-note' : null"
-          (click)="updates.checkNow()"
-        >
-          <fa-icon [icon]="faRotate" [animation]="updates.checking() ? 'spin' : undefined" />
-          {{ updates.checking() ? 'Checking for updates…' : 'Check for updates' }}
-        </button>
-        @if (updateNote(); as note) {
-          <span
-            id="update-check-note"
-            class="text-xs"
-            [class]="note.ok ? 'text-slate-500' : 'text-rose-700'"
-            data-update-check-note
-            >{{ note.message }}</span
-          >
-        }
-      }
-    </div>
-  }
 </section>
