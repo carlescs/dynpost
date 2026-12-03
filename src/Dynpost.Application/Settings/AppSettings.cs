@@ -9,7 +9,10 @@ namespace Dynpost.Application.Settings;
 /// never end up in a repository).
 /// </summary>
 /// <param name="LastWorkspacePath">The workspace folder to reopen at startup.</param>
-/// <param name="Theme">The color theme, <see cref="AppThemes.Light"/> or <see cref="AppThemes.Dark"/>; <c>null</c> is light.</param>
+/// <param name="Theme">
+/// The color theme, <see cref="AppThemes.Light"/>, <see cref="AppThemes.Dark"/> or
+/// <see cref="AppThemes.System"/> (follow the operating system); <c>null</c> is light.
+/// </param>
 /// <param name="RecentWorkspaces">Workspace folders opened recently, the most recent first.</param>
 /// <param name="History">How responses are kept in the requests' history; <c>null</c> is <see cref="HistorySettings.Default"/>.</param>
 /// <param name="ActivityOrder">
@@ -48,5 +51,8 @@ public static class AppThemes
     public const string Light = "light";
     public const string Dark = "dark";
 
-    public static bool IsValid(string? theme) => theme is Light or Dark;
+    /// <summary>Follows the operating system's light or dark appearance.</summary>
+    public const string System = "system";
+
+    public static bool IsValid(string? theme) => theme is Light or Dark or System;
 }

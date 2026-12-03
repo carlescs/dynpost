@@ -3,28 +3,35 @@
 
   <h3 class="mb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase">Appearance</h3>
   <div class="mb-6 flex flex-col gap-3">
-    <button
-      type="button"
-      class="flex items-start gap-3 text-left"
-      role="switch"
-      name="dark"
-      [attr.aria-checked]="theme.isDark()"
-      (click)="theme.setDark(!theme.isDark())"
-    >
-      <span
-        class="relative mt-0.5 h-4 w-7 shrink-0 rounded-full transition-colors"
-        [class]="theme.isDark() ? 'bg-sky-600' : 'bg-slate-300'"
-        aria-hidden="true"
+    <div class="flex flex-col gap-1">
+      <span id="theme-label">Theme</span>
+      <div
+        class="flex w-fit overflow-hidden rounded border border-slate-300"
+        role="radiogroup"
+        aria-labelledby="theme-label"
       >
-        <span
-          class="absolute top-0.5 left-0.5 size-3 rounded-full bg-[#fff] shadow transition-transform"
-          [class.translate-x-3]="theme.isDark()"
-        ></span>
-      </span>
-      <span class="flex min-w-0 flex-1 flex-col">
-        <span>Dark mode</span>
-      </span>
-    </button>
+        @for (option of themeOptions; track option.value) {
+          <button
+            type="button"
+            role="radio"
+            class="flex items-center gap-1.5 px-3 py-1 not-first:border-l not-first:border-slate-300"
+            [class]="
+              theme.theme() === option.value ? 'bg-sky-600 text-white' : 'hover:bg-slate-100'
+            "
+            [attr.name]="'theme-' + option.value"
+            [attr.aria-checked]="theme.theme() === option.value"
+            (click)="theme.setTheme(option.value)"
+          >
+            <fa-icon [icon]="option.icon" /> {{ option.label }}
+          </button>
+        }
+      </div>
+      @if (theme.theme() === 'system') {
+        <span class="text-xs text-slate-500" data-theme-note
+          >Follows the operating system's light or dark appearance.</span
+        >
+      }
+    </div>
   </div>
 
   @if (frame.configurable()) {
