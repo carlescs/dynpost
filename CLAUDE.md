@@ -62,7 +62,10 @@ runners, mock servers, cloud accounts. See `README.md` for the planned workspace
     `compare-view` (two requests or two run plans, picked from the explorer or Load runs
     menus through `services/compare-store.ts`, shown by the shell like the git diff), PDF
     viewer, key/value table, variable input, `info-tip` (an info icon whose tooltip explains a
-    setting), `key-combo` (a shortcut drawn as keycaps; show shortcuts with it), folder drop target and name input of the folder trees).
+    setting), `key-combo` (a shortcut drawn as keycaps; show shortcuts with it), folder drop target and name input of the folder trees), and the
+    `settings-page` (per-user settings, opened from the header's gear menu or Ctrl+, through
+    `services/settings-page-store.ts` and shown by the shell like the git diff; one component per
+    section: `general-settings`, `history-settings`, `secret-settings`, `mcp-settings`).
   - `services/` — root-provided stores and the `Bridge` (with its `MockBackend`).
   - `models/` — bridge message types (`messages.ts`), the client model
     (`workspace.ts`), DTO mapping and other pure helpers.
@@ -116,8 +119,8 @@ runners, mock servers, cloud accounts. See `README.md` for the planned workspace
   every use case that sends or exports requests applies it (`SendRequest`, `StartRun`,
   `ExportWorkspace`). The client edits them in a folder tab (`services/folder-settings-store.ts`,
   explorer `folder-editor`, shared `auth-editor`).
-- MCP server (AI assistants control the app): off by default, toggled in the header's settings
-  menu (`components/mcp-settings-dialog`). Its settings (enabled, port, token) are per-user
+- MCP server (AI assistants control the app): off by default, turned on in the settings page's
+  AI assistants section (`components/mcp-settings`). Its settings (enabled, port, token) are per-user
   `AppSettings.Mcp`, changed by the use cases in `Application/Mcp` through the `IMcpServer` port.
   `Desktop/Mcp` holds the presentation adapter: `McpHttpServer` (Streamable HTTP on
   `http://localhost:{port}/mcp` via `HttpListener`, bearer token, `Origin` check, JSON responses
@@ -152,7 +155,7 @@ runners, mock servers, cloud accounts. See `README.md` for the planned workspace
   with the FuzzySearch.Net library by `Infrastructure/Search/FuzzySearchNetMatcher.cs`; don't hand-roll
   a matcher. The plain line search and how a matching line is shown are in `Domain/Search/TextSearch.cs`. The client's `components/quick-open` dialog is lazy-loaded by
   `Shortcuts`, and matches are highlighted with `components/highlighted-text`.
-- Window: unless the per-user `AppSettings.NativeTitleBar` is set (settings menu, applied at the
+- Window: unless the per-user `AppSettings.NativeTitleBar` is set (settings page, applied at the
   next start), the client's header is the window's title bar. `Desktop/Window/AppWindow.cs` (the
   bridge's `IAppWindow`, `window.*` messages, `window.stateChanged` event) uses one `WindowChrome`
   per platform, all native interop: `Win32Chrome` removes the caption with `WM_NCCALCSIZE` (side

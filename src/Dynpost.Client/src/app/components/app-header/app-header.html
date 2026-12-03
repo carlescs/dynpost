@@ -191,153 +191,15 @@
             </span>
           </button>
           <div class="my-1 border-t border-slate-200" role="separator"></div>
-        } @else if (updates.canCheck) {
-          <button
-            type="button"
-            class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 disabled:opacity-50"
-            title="Look for a newer version of Dynpost now"
-            [disabled]="updates.checking() || updates.supported() === false"
-            [attr.aria-describedby]="updateNote() ? 'update-check-note' : null"
-            (click)="updates.checkNow()"
-          >
-            <fa-icon
-              class="w-4 text-slate-500"
-              [icon]="faRotate"
-              [animation]="updates.checking() ? 'spin' : undefined"
-            />
-            <span class="flex min-w-0 flex-1 flex-col">
-              <span>{{ updates.checking() ? 'Checking for updates…' : 'Check for updates' }}</span>
-              @if (updateNote(); as note) {
-                <span
-                  id="update-check-note"
-                  class="text-xs"
-                  [class]="note.ok ? 'text-slate-500' : 'text-rose-700'"
-                  data-update-check-note
-                  >{{ note.message }}</span
-                >
-              }
-            </span>
-          </button>
-          <div class="my-1 border-t border-slate-200" role="separator"></div>
         }
         <button
           type="button"
           class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100"
-          role="switch"
-          [attr.aria-checked]="theme.isDark()"
-          (click)="theme.setDark(!theme.isDark())"
+          (click)="showSettings()"
         >
-          <fa-icon class="w-4 text-slate-500" [icon]="faMoon" />
-          <span class="flex-1">Dark mode</span>
-          <span
-            class="relative h-4 w-7 shrink-0 rounded-full transition-colors"
-            [class]="theme.isDark() ? 'bg-sky-600' : 'bg-slate-300'"
-            aria-hidden="true"
-          >
-            <span
-              class="absolute top-0.5 left-0.5 size-3 rounded-full bg-[#fff] shadow transition-transform"
-              [class.translate-x-3]="theme.isDark()"
-            ></span>
-          </span>
-        </button>
-        @if (frame.configurable()) {
-          <button
-            type="button"
-            class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100"
-            role="switch"
-            title="Use the operating system's title bar instead of Dynpost's header"
-            [attr.aria-checked]="frame.nativeTitleBar()"
-            [attr.aria-describedby]="frame.restartNeeded() ? 'title-bar-restart' : null"
-            (click)="frame.setNativeTitleBar(!frame.nativeTitleBar())"
-          >
-            <fa-icon class="w-4 text-slate-500" [icon]="faWindowMaximize" />
-            <span class="flex min-w-0 flex-1 flex-col">
-              <span>System title bar</span>
-              @if (frame.restartNeeded()) {
-                <span id="title-bar-restart" class="text-xs text-slate-500"
-                  >Applies when Dynpost restarts</span
-                >
-              }
-            </span>
-            <span
-              class="relative h-4 w-7 shrink-0 rounded-full transition-colors"
-              [class]="frame.nativeTitleBar() ? 'bg-sky-600' : 'bg-slate-300'"
-              aria-hidden="true"
-            >
-              <span
-                class="absolute top-0.5 left-0.5 size-3 rounded-full bg-[#fff] shadow transition-transform"
-                [class.translate-x-3]="frame.nativeTitleBar()"
-              ></span>
-            </span>
-          </button>
-        }
-        @if (frame.trayAvailable()) {
-          <button
-            type="button"
-            class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100"
-            role="switch"
-            title="Minimizing hides Dynpost to the system tray; requests, load runs and the MCP server keep running"
-            [attr.aria-checked]="frame.tray().minimizeToTray"
-            (click)="frame.setTray({ minimizeToTray: !frame.tray().minimizeToTray })"
-          >
-            <fa-icon class="w-4 text-slate-500" [icon]="faWindowMinimize" />
-            <span class="flex-1">Minimize to tray</span>
-            <span
-              class="relative h-4 w-7 shrink-0 rounded-full transition-colors"
-              [class]="frame.tray().minimizeToTray ? 'bg-sky-600' : 'bg-slate-300'"
-              aria-hidden="true"
-            >
-              <span
-                class="absolute top-0.5 left-0.5 size-3 rounded-full bg-[#fff] shadow transition-transform"
-                [class.translate-x-3]="frame.tray().minimizeToTray"
-              ></span>
-            </span>
-          </button>
-          <button
-            type="button"
-            class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100"
-            role="switch"
-            title="Closing the window hides Dynpost to the system tray instead of quitting; quit from the tray icon or with the Quit shortcut"
-            [attr.aria-checked]="frame.tray().closeToTray"
-            (click)="frame.setTray({ closeToTray: !frame.tray().closeToTray })"
-          >
-            <fa-icon class="w-4 text-slate-500" [icon]="faRectangleXmark" />
-            <span class="flex-1">Close to tray</span>
-            <span
-              class="relative h-4 w-7 shrink-0 rounded-full transition-colors"
-              [class]="frame.tray().closeToTray ? 'bg-sky-600' : 'bg-slate-300'"
-              aria-hidden="true"
-            >
-              <span
-                class="absolute top-0.5 left-0.5 size-3 rounded-full bg-[#fff] shadow transition-transform"
-                [class.translate-x-3]="frame.tray().closeToTray"
-              ></span>
-            </span>
-          </button>
-        }
-        <button
-          type="button"
-          class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100"
-          (click)="showHistorySettings()"
-        >
-          <fa-icon class="w-4 text-slate-500" [icon]="faClockRotateLeft" />
-          <span class="flex-1">Response history…</span>
-        </button>
-        <button
-          type="button"
-          class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100"
-          (click)="showSecretSettings()"
-        >
-          <fa-icon class="w-4 text-slate-500" [icon]="faKey" />
-          <span class="flex-1">Secrets…</span>
-        </button>
-        <button
-          type="button"
-          class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100"
-          (click)="showMcpSettings()"
-        >
-          <fa-icon class="w-4 text-slate-500" [icon]="faRobot" />
-          <span class="flex-1">AI assistants (MCP)…</span>
+          <fa-icon class="w-4 text-slate-500" [icon]="faSliders" />
+          <span class="flex-1">Settings</span>
+          <app-key-combo class="text-slate-400" [combo]="settingsCombo" />
         </button>
         <button
           type="button"

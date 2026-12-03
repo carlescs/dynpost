@@ -1,11 +1,10 @@
-import { DialogRef } from '@angular/cdk/dialog';
 import { TestBed } from '@angular/core/testing';
 import { McpStatusDto } from '../../models/messages';
 import { Bridge, BridgeError } from '../../services/bridge';
 import { Dialogs } from '../../services/dialogs';
-import { McpSettingsDialog } from './mcp-settings-dialog';
+import { McpSettings } from './mcp-settings';
 
-describe('McpSettingsDialog', () => {
+describe('McpSettings', () => {
   const off: McpStatusDto = {
     enabled: false,
     running: false,
@@ -19,14 +18,13 @@ describe('McpSettingsDialog', () => {
     const send = vi.fn().mockResolvedValue(initial);
     const confirmed = vi.fn().mockResolvedValue(confirm);
     TestBed.configureTestingModule({
-      imports: [McpSettingsDialog],
+      imports: [McpSettings],
       providers: [
         { provide: Bridge, useValue: { isDesktop: true, send } },
-        { provide: DialogRef, useValue: { close: vi.fn() } },
         { provide: Dialogs, useValue: { confirm: confirmed } },
       ],
     });
-    const fixture = TestBed.createComponent(McpSettingsDialog);
+    const fixture = TestBed.createComponent(McpSettings);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();

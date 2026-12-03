@@ -1,7 +1,6 @@
-import { DialogRef } from '@angular/cdk/dialog';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FaIconComponent } from '@fortawesome/angular-fontawesome';
-import { faCopy, faEye, faEyeSlash, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faCopy, faEye, faEyeSlash } from '@fortawesome/free-solid-svg-icons';
 import { copyText } from '../../models/clipboard';
 import { McpStatusDto } from '../../models/messages';
 import { Bridge, BridgeError } from '../../services/bridge';
@@ -15,18 +14,17 @@ export const MAX_MCP_PORT = 65535;
 /**
  * Settings of the MCP server that lets AI assistants (Claude Code, Claude Desktop and other MCP
  * clients) control Dynpost: turning it on, its port and token, and how to connect a client. The
- * settings are per user (the host's settings file). Opened with `Dialogs.open`.
+ * settings are per user (the host's settings file). A section of the settings page.
  */
 @Component({
-  selector: 'app-mcp-settings-dialog',
+  selector: 'app-mcp-settings',
   imports: [FaIconComponent, InfoTip],
-  templateUrl: './mcp-settings-dialog.html',
+  templateUrl: './mcp-settings.html',
 })
-export class McpSettingsDialog implements OnInit {
+export class McpSettings implements OnInit {
   private readonly bridge = inject(Bridge);
   private readonly dialogs = inject(Dialogs);
 
-  protected readonly ref = inject(DialogRef);
   protected readonly status = signal<McpStatusDto | null>(null);
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
@@ -60,7 +58,6 @@ export class McpSettingsDialog implements OnInit {
     return JSON.stringify(config, null, 2);
   });
 
-  protected readonly faXmark = faXmark;
   protected readonly faCopy = faCopy;
   protected readonly faEye = faEye;
   protected readonly faEyeSlash = faEyeSlash;

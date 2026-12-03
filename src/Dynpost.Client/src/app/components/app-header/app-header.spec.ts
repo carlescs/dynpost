@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Bridge } from '../../services/bridge';
 import { EnvironmentStore } from '../../services/environment-store';
+import { SettingsPageStore } from '../../services/settings-page-store';
 import { Shortcuts } from '../../services/shortcuts';
 import { UpdateStore } from '../../services/update-store';
 import { WindowFrame } from '../../services/window-frame';
@@ -155,24 +156,6 @@ describe('AppHeader', () => {
     expect(run).toHaveBeenCalledWith('quit');
   });
 
-  it('offers the system title bar in the settings menu of the desktop app', () => {
-    const { fixture } = setup();
-    const root: HTMLElement = fixture.nativeElement;
-    const frame = TestBed.inject(WindowFrame);
-    const setNative = vi.spyOn(frame, 'setNativeTitleBar').mockResolvedValue();
-    frame.state.set({ frame: 'custom', platform: 'linux', maximized: false, tray: false });
-    root.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!.click();
-    fixture.detectChanges();
-
-    const toggle = [...root.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((b) =>
-      b.textContent?.includes('System title bar'),
-    )!;
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
-    toggle.click();
-
-    expect(setNative).toHaveBeenCalledWith(true);
-  });
-
   it('closes to the tray instead of quitting when the user chose that', () => {
     const { fixture } = setup();
     const root: HTMLElement = fixture.nativeElement;
@@ -187,28 +170,6 @@ describe('AppHeader', () => {
 
     expect(hide).toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
-  });
-
-  it('offers the tray settings in the settings menu where the system has a tray', () => {
-    const { fixture } = setup();
-    const root: HTMLElement = fixture.nativeElement;
-    const frame = TestBed.inject(WindowFrame);
-    const setTray = vi.spyOn(frame, 'setTray').mockResolvedValue();
-    const switchNamed = (name: string) =>
-      [...root.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((b) =>
-        b.textContent?.includes(name),
-      );
-    root.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!.click();
-    fixture.detectChanges();
-    expect(switchNamed('Minimize to tray')).toBeUndefined();
-
-    frame.state.set({ frame: 'custom', platform: 'linux', maximized: false, tray: true });
-    fixture.detectChanges();
-    switchNamed('Minimize to tray')!.click();
-    switchNamed('Close to tray')!.click();
-
-    expect(setTray).toHaveBeenCalledWith({ minimizeToTray: true });
-    expect(setTray).toHaveBeenCalledWith({ closeToTray: true });
   });
 
   it('offers a ready update in the settings menu and marks the settings button', () => {
@@ -237,81 +198,21 @@ describe('AppHeader', () => {
     expect(restart).toHaveBeenCalled();
     expect(root.querySelector('#settings-panel')).toBeNull();
   });
-  function openSettings(fixture: { nativeElement: HTMLElement; detectChanges(): void }) {
-    fixture.nativeElement.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!.click();
-    fixture.detectChanges();
-  }
 
-  const checkEntry = (root: HTMLElement) =>
-    [...root.querySelectorAll<HTMLButtonElement>('#settings-panel button')].find((b) =>
-      b.textContent?.includes('for updates'),
-    );
-
-  it('checks for updates on demand and shows the result', async () => {
-    const { fixture, send } = setup();
-    const root: HTMLElement = fixture.nativeElement;
-    let answer!: (status: unknown) => void;
-    send.mockImplementation((type: string) =>
-      type === 'update.check' ? new Promise((resolve) => (answer = resolve)) : Promise.resolve([]),
-    );
-    openSettings(fixture);
-
-    checkEntry(root)!.click();
-    fixture.detectChanges();
-    expect(send).toHaveBeenCalledWith('update.check');
-    expect(checkEntry(root)!.disabled).toBe(true);
-    expect(checkEntry(root)!.textContent).toContain('Checking for updates…');
-
-    answer({ state: 'upToDate', currentVersion: '1.0.0' });
-    await new Promise((resolve) => setTimeout(resolve));
-    fixture.detectChanges();
-    expect(checkEntry(root)!.disabled).toBe(false);
-    expect(root.querySelector('[data-update-check-note]')!.textContent).toContain(
-      'Dynpost 1.0.0 is up to date',
-    );
-  });
-
-  it('offers the restart when a check on demand downloads an update', async () => {
-    const { fixture, send } = setup();
-    const root: HTMLElement = fixture.nativeElement;
-    send.mockImplementation(async (type: string) =>
-      type === 'update.check' ? { state: 'ready', currentVersion: '1.0.0', version: '1.1.0' } : [],
-    );
-    openSettings(fixture);
-
-    checkEntry(root)!.click();
-    await fixture.whenStable();
-    fixture.detectChanges();
-
-    expect(checkEntry(root)).toBeUndefined();
-    expect(root.querySelector('#settings-panel')!.textContent).toContain('Dynpost 1.1.0 is ready');
-  });
-
-  it('shows why a check on demand failed', async () => {
-    const { fixture, send } = setup();
-    const root: HTMLElement = fixture.nativeElement;
-    send.mockImplementation(async (type: string) => {
-      if (type === 'update.check') throw new Error('Could not check for updates: offline');
-      return [];
-    });
-    openSettings(fixture);
-
-    checkEntry(root)!.click();
-    await fixture.whenStable();
-    fixture.detectChanges();
-
-    const note = root.querySelector('[data-update-check-note]')!;
-    expect(note.textContent).toContain('offline');
-    expect(note.classList).toContain('text-rose-700');
-  });
-
-  it('disables the check for copies that cannot update themselves', () => {
+  it('opens the settings page from the settings menu', () => {
     const { fixture } = setup();
     const root: HTMLElement = fixture.nativeElement;
-    TestBed.inject(UpdateStore).supported.set(false);
-    openSettings(fixture);
+    const page = TestBed.inject(SettingsPageStore);
+    root.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!.click();
+    fixture.detectChanges();
 
-    expect(checkEntry(root)!.disabled).toBe(true);
-    expect(checkEntry(root)!.textContent).toContain('Only installed copies can update themselves');
+    const entry = [...root.querySelectorAll<HTMLButtonElement>('#settings-panel button')].find(
+      (b) => b.textContent?.includes('Settings'),
+    )!;
+    entry.click();
+    fixture.detectChanges();
+
+    expect(page.open()).toBe(true);
+    expect(root.querySelector('#settings-panel')).toBeNull();
   });
 });

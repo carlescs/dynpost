@@ -6,6 +6,7 @@ import { formatCombo } from '../models/shortcuts';
 import { Bridge } from './bridge';
 import { Dialogs } from './dialogs';
 import { GitStore } from './git-store';
+import { SettingsPageStore } from './settings-page-store';
 import { Shortcuts } from './shortcuts';
 import { WorkspaceStore } from './workspace-store';
 
@@ -170,6 +171,20 @@ describe('Shortcuts', () => {
 
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(['/', 'search']));
     expect(workspace.sidebarOpen()).toBe(true);
+  });
+
+  it('opens the settings with Ctrl+, and closes them before any tab', async () => {
+    setup();
+    const settings = TestBed.inject(SettingsPageStore);
+    const [tab] = openRequests(1);
+
+    shortcuts.handle(press(',', { ctrlKey: true }));
+    expect(settings.open()).toBe(true);
+
+    shortcuts.handle(press('w', { ctrlKey: true }));
+    await Promise.resolve();
+    expect(settings.open()).toBe(false);
+    expect(workspace.tabs()).toEqual([tab]);
   });
 
   it('opens the shortcuts dialog with F1', () => {

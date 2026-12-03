@@ -55,7 +55,12 @@
     <app-sidebar />
   }
   <main class="flex min-w-0 flex-1 flex-col">
-    @if (git.conflict()) {
+    @if (settings.open()) {
+      <!-- Lazy chunk, like the diff view: only needed once the settings are opened. -->
+      @defer (on immediate) {
+        <app-settings-page />
+      }
+    } @else if (git.conflict()) {
       <app-conflict-view />
     } @else if (history.reviewing()) {
       <!-- Lazy chunk, like the diff view: only needed once a commit is opened. -->

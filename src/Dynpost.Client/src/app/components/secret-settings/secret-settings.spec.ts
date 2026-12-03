@@ -1,42 +1,38 @@
-import { DialogRef } from '@angular/cdk/dialog';
 import { TestBed } from '@angular/core/testing';
 import { Bridge } from '../../services/bridge';
-import { SecretSettingsDialog } from './secret-settings-dialog';
+import { SecretSettings } from './secret-settings';
 
-describe('SecretSettingsDialog', () => {
+describe('SecretSettings', () => {
   async function render(keychainAvailable: boolean) {
     const send = vi.fn(async (type: string, payload?: unknown) =>
       type === 'secrets.getSettings'
         ? { storage: 'file', useDotEnv: false, keychainAvailable, keychainName: 'Test keychain' }
         : { ...(payload as object), keychainAvailable, keychainName: 'Test keychain' },
     );
-    const close = vi.fn();
     TestBed.configureTestingModule({
-      providers: [
-        { provide: Bridge, useValue: { send } },
-        { provide: DialogRef, useValue: { close } },
-      ],
+      providers: [{ provide: Bridge, useValue: { send } }],
     });
-    const fixture = TestBed.createComponent(SecretSettingsDialog);
+    const fixture = TestBed.createComponent(SecretSettings);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    return { fixture, element: fixture.nativeElement as HTMLElement, send, close };
+    return { fixture, element: fixture.nativeElement as HTMLElement, send };
   }
 
   it('saves the chosen store and the .env option', async () => {
-    const { fixture, element, send, close } = await render(true);
+    const { fixture, element, send } = await render(true);
 
     element.querySelectorAll<HTMLInputElement>('input[name=storage]')[1].click();
     element.querySelector<HTMLInputElement>('input[name=useDotEnv]')!.click();
     element.querySelector('form')!.dispatchEvent(new Event('submit'));
     await fixture.whenStable();
+    fixture.detectChanges();
 
     expect(send).toHaveBeenCalledWith('secrets.setSettings', {
       storage: 'keychain',
       useDotEnv: true,
     });
-    expect(close).toHaveBeenCalled();
+    expect(element.querySelector('[role="status"]')?.textContent).toContain('Saved');
   });
 
   it('disables the keychain when it is not available', async () => {

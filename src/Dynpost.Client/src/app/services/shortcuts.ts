@@ -12,6 +12,7 @@ import { GitStore } from './git-store';
 import { RunStore, isRunPlanDirty, isRunPlanRunning } from './run-store';
 import { WorkspaceStore } from './workspace-store';
 import { CompareStore } from './compare-store';
+import { SettingsPageStore } from './settings-page-store';
 import { SHORTCUTS, ShortcutAction, matches } from '../models/shortcuts';
 
 /** The app-wide keyboard shortcuts, handled from the shell's `document:keydown` listener. */
@@ -29,6 +30,7 @@ export class Shortcuts {
   private readonly git = inject(GitStore);
   private readonly history = inject(GitHistoryStore);
   private readonly compare = inject(CompareStore);
+  private readonly settings = inject(SettingsPageStore);
   private quitting = false;
 
   /** The shortcuts this host offers. */
@@ -77,6 +79,9 @@ export class Shortcuts {
         this.workspace.toggleSidebar(true);
         await this.router.navigate(['/', action]);
         return;
+      case 'settings':
+        this.settings.show();
+        return;
       case 'help':
         this.dialogs.open(ShortcutsDialog, { ariaLabelledBy: 'shortcuts-title' });
         return;
@@ -99,10 +104,17 @@ export class Shortcuts {
     });
   }
 
-  /** Whether a git screen (conflict, commit review or diff) or a comparison covers the editor tabs. */
+  /**
+   * Whether the settings, a git screen (conflict, commit review or diff) or a comparison covers
+   * the editor tabs.
+   */
   private get gitScreen(): boolean {
     return (
-      !!this.git.conflict() || this.history.reviewing() || !!this.git.diff() || this.compare.open()
+      this.settings.open() ||
+      !!this.git.conflict() ||
+      this.history.reviewing() ||
+      !!this.git.diff() ||
+      this.compare.open()
     );
   }
 
@@ -117,8 +129,12 @@ export class Shortcuts {
     else await this.workspace.saveActive();
   }
 
-  /** Closes the screen in front (a conflict, commit, diff or comparison), or else the active tab. */
+  /**
+   * Closes the screen in front (the settings, a conflict, commit, diff or comparison), or else the
+   * active tab.
+   */
   private async close(): Promise<void> {
+    if (this.settings.open()) return this.settings.close();
     if (this.git.conflict()) return this.git.closeConflict();
     if (this.history.reviewing()) return this.history.close();
     if (this.git.diff()) return this.git.closeDiff();

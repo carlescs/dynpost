@@ -48,7 +48,7 @@ Download the file for your system from the
 Dynpost checks for a new version at startup and downloads it in the background;
 when one is ready, a badge appears on the settings button and the settings menu
 offers **Restart to update**. To look again without restarting, choose **Check
-for updates** in the settings menu. Nothing is installed until you click
+for updates** in the **General** section of the settings page. Nothing is installed until you click
 **Restart to update**. Builds run from source don't update themselves.
 
 Dates and times (response history, cookies, commits, branches, load runs) are
@@ -543,7 +543,7 @@ dev.yaml:
   apiToken: s3cr3t
 ```
 
-**Secrets…** in the settings menu chooses where secret values are kept, for
+The **Secrets** section of the settings page chooses where secret values are kept, for
 every workspace (a per-user setting):
 
 - **In the workspace** (the default), in the git-ignored `.dynpost/secrets.yaml`
@@ -724,13 +724,14 @@ the settings menu, lists them in the app.
 | Ctrl+S | Save the active request, environment or run plan |
 | Ctrl+N | New request |
 | Ctrl+O | Open a workspace folder |
-| Ctrl+W, Ctrl+F4 | Close the open conflict, commit, diff or comparison, or else the active tab (asking first if it has unsaved changes) |
+| Ctrl+W, Ctrl+F4 | Close the open settings, conflict, commit, diff or comparison, or else the active tab (asking first if it has unsaved changes) |
 | Ctrl+Tab, Ctrl+PageDown | Next tab |
 | Ctrl+Shift+Tab, Ctrl+PageUp | Previous tab |
 | Ctrl+B | Show or hide the sidebar |
 | Ctrl+P | Quick open: find a request by name, path, method or URL |
 | Ctrl+Shift+F | Search the text of every request |
 | Ctrl+1 … Ctrl+4 | Explorer, Environments, Load runs, Source control |
+| Ctrl+, | Settings |
 | F1 | Keyboard shortcuts |
 | Ctrl+Q | Quit Dynpost (asking first if tabs have unsaved changes or load runs are running; desktop app only) |
 
@@ -758,14 +759,14 @@ is resized from its edges as usual. On macOS the window keeps its traffic-light
 buttons, shown in the header's top-left corner.
 
 To use the operating system's title bar instead, turn on **System title bar**
-in the settings menu; the change applies the next time Dynpost starts. It is
+on the settings page (**General**); the change applies the next time Dynpost starts. It is
 kept in your user settings.
 
 ### Running in the system tray
 
 Dynpost can keep running in the background with its window hidden, so requests
 already sent, load runs and the [MCP server](#ai-assistants-mcp) carry on. Turn
-on **Minimize to tray** and/or **Close to tray** in the settings menu (they apply
+on **Minimize to tray** and/or **Close to tray** on the settings page (**General**; they apply
 at once and are kept in your user settings). While either is on, Dynpost has an
 icon in the system tray — the notification area on Windows, the menu bar on
 macOS — and minimizing or closing the window, as you chose, hides it there
@@ -1053,7 +1054,7 @@ starts a new history.
 What is written to disk is the response as shown, with the request as sent
 (credentials already hidden). Cookie values (in `Set-Cookie` headers and the
 cookies list) and the values of the environment's secret variables are hidden
-too. **Response history…** in the settings menu turns the history off, and sets
+too. The **Response history** section of the settings page turns the history off, and sets
 how many responses are kept per request (20 by default) and the largest body
 kept (1 MB by default): longer text bodies are cut off and larger binary bodies
 are left out. When a workspace's history passes 256 MB, its oldest responses
@@ -1670,11 +1671,11 @@ Windows, `~/.config/Dynpost` on Linux and macOS).
 Dynpost has a built-in [Model Context Protocol](https://modelcontextprotocol.io)
 server, so an AI assistant such as Claude Code or Claude Desktop can work with
 the workspace open in the app. It is **off by default**: turn it on in
-*Settings* (the gear) → *AI assistants (MCP)…*.
+the settings page (the gear → *Settings*, or Ctrl+,) → *AI assistants (MCP)*.
 
 While it is on, the server listens on `http://localhost:47823/mcp` (the port
 can be changed) using the Streamable HTTP transport. Only apps on this computer
-can reach it, and they must send the token shown in the dialog as
+can reach it, and they must send the token shown on that page as
 `Authorization: Bearer <token>`; requests from web pages are refused. *Replace…*
 makes a new token, disconnecting clients that have the old one. The setting,
 port and token are kept in your user settings, never in a workspace.
