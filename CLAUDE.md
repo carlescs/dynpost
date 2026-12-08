@@ -214,7 +214,8 @@ so specs rendering an editor never import Monaco. Before finishing, run `dotnet 
 `npm test -- --watch=false` and `npm run format:check` when you touch the client.
 
 CI (`.github/workflows/ci.yml`) runs the Prettier check, the client unit tests and build, and
-build + test on Windows, Linux and macOS. `.github/workflows/release.yml`
+build + test on Windows, Linux and macOS, and a Lydius scan (needs the `LYDIUS_TOKEN` secret; skipped
+without it, blocking only on pull requests). `.github/workflows/release.yml`
 packages self-contained desktop builds with Velopack (`vpk pack`: installers,
 portable copies and update feeds) and, when a `v*` tag is pushed, publishes only
 the installers plus the update feeds and `.nupkg` packages to a GitHub release
