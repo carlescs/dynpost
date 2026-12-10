@@ -1,0 +1,8 @@
+{
+  "name": "@semantic-release/npm",
+  "version": "0.0.0-stub",
+  "private": true,
+  "description": "Stands in for @semantic-release/npm, which semantic-release depends on but this repository never loads (.releaserc.json doesn't list it). The real plugin depends on npm, whose bundled tar, glob and minimatch have unfixed advisories.",
+  "type": "module",
+  "main": "index.js"
+}
