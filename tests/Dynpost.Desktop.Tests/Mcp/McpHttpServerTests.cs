@@ -50,6 +50,15 @@ public sealed class McpHttpServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Dispose_StopsListening()
+    {
+        _server.Dispose();
+
+        Assert.False(_server.IsRunning);
+        await Assert.ThrowsAsync<HttpRequestException>(() => PostAsync("""{ "jsonrpc": "2.0", "id": 1, "method": "ping" }"""));
+    }
+
+    [Fact]
     public async Task ANotification_IsAccepted()
     {
         using var response = await PostAsync("""{ "jsonrpc": "2.0", "method": "notifications/initialized" }""");

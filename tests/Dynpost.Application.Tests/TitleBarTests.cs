@@ -29,6 +29,14 @@ public class TitleBarTests
     }
 
     [Fact]
+    public void Settings_ReadAtStartup_SayWhetherTheNativeTitleBarIsChosen()
+    {
+        _store.Load().Returns(new AppSettings("/work/api", NativeTitleBar: true));
+
+        Assert.True(new GetAppSettings(_store).Execute().NativeTitleBar);
+    }
+
+    [Fact]
     public async Task ChoosingTheNativeTitleBar_SavesItAndKeepsOtherSettings()
     {
         var result = await new SetTitleBar(_store).ExecuteAsync(native: true);

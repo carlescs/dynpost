@@ -53,6 +53,30 @@ public sealed class JsonAppSettingsStore(string filePath, string? legacyFilePath
         }
     }
 
+    public AppSettings Load()
+    {
+        _lock.Wait();
+        try
+        {
+            if (ExistingPath() is not { } path)
+            {
+                return AppSettings.Default;
+            }
+
+            using var stream = File.OpenRead(path);
+            return JsonSerializer.Deserialize<AppSettings>(stream, JsonOptions) ?? AppSettings.Default;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // Unreadable settings are not worth failing the app over; start from the defaults.
+            return AppSettings.Default;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     public async Task<Result<Unit>> SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
         await _lock.WaitAsync(cancellationToken);
@@ -93,8 +117,7 @@ public sealed class JsonAppSettingsStore(string filePath, string? legacyFilePath
     {
         try
         {
-            var path = File.Exists(filePath) ? filePath : legacyFilePath;
-            if (path is null || !File.Exists(path))
+            if (ExistingPath() is not { } path)
             {
                 return AppSettings.Default;
             }
@@ -108,6 +131,13 @@ public sealed class JsonAppSettingsStore(string filePath, string? legacyFilePath
             // Unreadable settings are not worth failing the app over; start from the defaults.
             return AppSettings.Default;
         }
+    }
+
+    /// <summary>The settings file, or the legacy one until it exists; <c>null</c> when there is neither.</summary>
+    private string? ExistingPath()
+    {
+        var path = File.Exists(filePath) ? filePath : legacyFilePath;
+        return path is not null && File.Exists(path) ? path : null;
     }
 
     private async Task<Result<Unit>> SaveUnlockedAsync(AppSettings settings, CancellationToken cancellationToken)
