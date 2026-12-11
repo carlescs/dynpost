@@ -130,16 +130,9 @@ internal sealed class WindowTray : ISystemTray
         var icon = _icon;
         void Ended()
         {
-            // Not from inside the icon's own message: queue it on the UI thread.
-            if (temporary && !_settings.ShowsIcon())
+            if (temporary)
             {
-                _ = Task.Run(() => OnUiThread(() =>
-                {
-                    if (!_settings.ShowsIcon())
-                    {
-                        icon.Remove();
-                    }
-                }));
+                RemoveUnlessKept(icon);
             }
         }
 
@@ -148,6 +141,24 @@ internal sealed class WindowTray : ISystemTray
             icon.Remove();
         }
     });
+
+    /// <summary>Removes an icon added for a notification, unless the user has turned the icon on meanwhile.</summary>
+    private void RemoveUnlessKept(TrayIcon icon)
+    {
+        if (_settings.ShowsIcon())
+        {
+            return;
+        }
+
+        // Not from inside the icon's own message: queue it on the UI thread.
+        _ = Task.Run(() => OnUiThread(() =>
+        {
+            if (!_settings.ShowsIcon())
+            {
+                icon.Remove();
+            }
+        }));
+    }
 
     private bool ShowIcon(TrayIcon icon, PhotinoWindow window) =>
         icon.Show(window, new TrayMenu(

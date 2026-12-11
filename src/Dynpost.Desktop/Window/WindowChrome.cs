@@ -36,13 +36,32 @@ internal abstract class WindowChrome
     public virtual void ToggleMaximize(PhotinoWindow window) => window.SetMaximized(!window.Maximized);
 
     /// <summary>The chrome for the platform the app runs on, or <see langword="null"/> where it has none.</summary>
-    public static WindowChrome? ForCurrentPlatform() =>
-        OperatingSystem.IsWindows() ? new Win32Chrome()
-        : OperatingSystem.IsLinux() ? new GtkChrome()
-        : OperatingSystem.IsMacOS() ? new CocoaChrome()
-        : null;
+    public static WindowChrome? ForCurrentPlatform()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new Win32Chrome();
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            return new GtkChrome();
+        }
+
+        return OperatingSystem.IsMacOS() ? new CocoaChrome() : null;
+    }
 
     /// <summary>The platform's name for the UI when the window keeps its native title bar.</summary>
-    public static string CurrentPlatform =>
-        OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
+    public static string CurrentPlatform
+    {
+        get
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return "windows";
+            }
+
+            return OperatingSystem.IsMacOS() ? "macos" : "linux";
+        }
+    }
 }
