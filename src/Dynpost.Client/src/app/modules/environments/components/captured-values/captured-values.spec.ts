@@ -13,7 +13,7 @@ const etag: CapturedValueDto = { name: 'etag', value: '"v1"' };
 describe('CapturedValues', () => {
   let dialogs: { confirm: Mock };
   beforeEach(() => (dialogs = { confirm: vi.fn().mockResolvedValue(true) }));
-  let store: { capturedValues: any; clearCaptured: any };
+  let store: { capturedValues: Mock; clearCaptured: Mock };
   const capturesStored = signal(0);
 
   async function render() {

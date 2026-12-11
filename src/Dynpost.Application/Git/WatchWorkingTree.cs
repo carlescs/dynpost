@@ -103,6 +103,7 @@ public sealed class WatchWorkingTree(
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
+            // Ignored on purpose (see the summary): the next change tries the rename again.
         }
     }
 

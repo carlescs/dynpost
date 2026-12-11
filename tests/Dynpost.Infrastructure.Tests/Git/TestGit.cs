@@ -22,15 +22,26 @@ internal static class TestGit
 
         startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
 
-        using var process = Process.Start(startInfo)!;
-        var error = process.StandardError.ReadToEndAsync();
+        using var process = new Process { StartInfo = startInfo };
+        // Read standard error as it arrives, so a full pipe can't block git while we read its output.
+        var error = new System.Text.StringBuilder();
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                error.AppendLine(e.Data);
+            }
+        };
+        process.Start();
+        process.BeginErrorReadLine();
         var output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
+        var errorText = error.ToString();
 
         if (process.ExitCode != 0)
         {
             throw new InvalidOperationException(
-                $"git {string.Join(' ', arguments)} failed ({process.ExitCode}): {error.Result}");
+                $"git {string.Join(' ', arguments)} failed ({process.ExitCode}): {errorText}");
         }
 
         return output;

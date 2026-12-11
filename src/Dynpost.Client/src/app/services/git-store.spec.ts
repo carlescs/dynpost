@@ -6,6 +6,7 @@ import { Bridge, BridgeError } from './bridge';
 import { GitStore } from './git-store';
 import { WorkspaceStore } from './workspace-store';
 import { Dialogs } from './dialogs';
+import { answer, BridgeHandlers } from '../testing/bridge-handlers';
 
 const workspace = { name: 'api', root: '/home/me/api', nodes: [] } as unknown as WorkspaceDto;
 
@@ -41,7 +42,7 @@ describe('GitStore', () => {
   let dialogs: { confirm: Mock };
   beforeEach(() => (dialogs = { confirm: vi.fn().mockResolvedValue(true) }));
   let send: Mock;
-  let handlers: Record<string, (payload: any) => unknown>;
+  let handlers: BridgeHandlers;
   let store: GitStore;
   let workspaceStore: WorkspaceStore;
 
@@ -53,11 +54,7 @@ describe('GitStore', () => {
       'git.identity': () => ({ name: 'Ada', email: 'ada@example.com' }),
       'workspace.tree': () => workspace,
     };
-    send = vi.fn(async (type: string, payload: unknown) => {
-      const handler = handlers[type];
-      if (!handler) throw new Error(`Unexpected message ${type}`);
-      return handler(payload);
-    });
+    send = vi.fn(async (type: string, payload: unknown) => answer(handlers, type, payload));
     TestBed.configureTestingModule({
       providers: [
         { provide: Bridge, useValue: { isDesktop: true, send } },

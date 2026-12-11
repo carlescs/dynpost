@@ -60,8 +60,8 @@ public class MigrateWorkspaceLayoutTests
 
         Received.InOrder(() =>
         {
-            _layout.RenameLegacyFilesAsync(Root, Arg.Any<CancellationToken>());
-            _layout.ReadVersionAsync(Root, Arg.Any<CancellationToken>());
+            _ = _layout.RenameLegacyFilesAsync(Root, Arg.Any<CancellationToken>());
+            _ = _layout.ReadVersionAsync(Root, Arg.Any<CancellationToken>());
         });
     }
 
@@ -75,7 +75,7 @@ public class MigrateWorkspaceLayoutTests
         Received.InOrder(() =>
         {
             _layout.FindMiscasedSystemFolders(Root);
-            _layout.ReadVersionAsync(Root, Arg.Any<CancellationToken>());
+            _ = _layout.ReadVersionAsync(Root, Arg.Any<CancellationToken>());
         });
     }
 
@@ -102,6 +102,7 @@ public class MigrateWorkspaceLayoutTests
 
         var migration = await UseCase().ExecuteAsync(Root);
 
+        Assert.NotNull(migration);
         Assert.Equal(new LayoutMigrationDto(2, 2, []), migration with { LeftInPlace = [] });
         _repository.Received(1).MoveFile(Root, P("users/get.yaml"), P("requests/users/get.yaml"));
         _repository.Received(1).MoveFile(Root, P("users/_folder.yaml"), P("requests/users/_folder.yaml"));

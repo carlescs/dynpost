@@ -44,9 +44,9 @@ public class FolderSettingsTests
         Assert.Equal(new BearerAuth("{{token}}"), result.Value.Auth);
         Received.InOrder(() =>
         {
-            _store.ReadAsync(Root, P("requests"), Arg.Any<CancellationToken>());
-            _store.ReadAsync(Root, P("requests/users"), Arg.Any<CancellationToken>());
-            _store.ReadAsync(Root, P("requests/users/admin"), Arg.Any<CancellationToken>());
+            _ = _store.ReadAsync(Root, P("requests"), Arg.Any<CancellationToken>());
+            _ = _store.ReadAsync(Root, P("requests/users"), Arg.Any<CancellationToken>());
+            _ = _store.ReadAsync(Root, P("requests/users/admin"), Arg.Any<CancellationToken>());
         });
     }
 

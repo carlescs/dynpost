@@ -358,7 +358,7 @@ public sealed class HttpClientSenderTests
     public async Task SendAsync_ReportsUnreachableHostsOverARealConnection()
     {
         // Find a free port and close it again, so nothing listens there.
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();

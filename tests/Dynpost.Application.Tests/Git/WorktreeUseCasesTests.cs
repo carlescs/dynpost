@@ -207,8 +207,8 @@ public class WorktreeUseCasesTests
         Assert.True(result.IsSuccess, result.Error?.Message);
         Received.InOrder(() =>
         {
-            _secrets.SaveAsync(NewFolder, Arg.Is<IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>>(s => s.Count == 0), Arg.Any<CancellationToken>());
-            _git.RemoveWorktreeAsync(WorkspacePath, Feature, false, Arg.Any<CancellationToken>());
+            _ = _secrets.SaveAsync(NewFolder, Arg.Is<IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>>(s => s.Count == 0), Arg.Any<CancellationToken>());
+            _ = _git.RemoveWorktreeAsync(WorkspacePath, Feature, false, Arg.Any<CancellationToken>());
         });
     }
 

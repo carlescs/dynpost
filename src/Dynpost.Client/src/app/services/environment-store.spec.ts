@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { Mock } from 'vitest';
-import { EnvironmentDto, WorkspaceDto } from '../models/messages';
+import { BridgeMessages, EnvironmentDto, WorkspaceDto } from '../models/messages';
 import { Bridge } from './bridge';
 import { Dialogs } from './dialogs';
 import { EnvironmentStore } from './environment-store';
@@ -21,7 +21,7 @@ describe('EnvironmentStore', () => {
 
   beforeEach(async () => {
     onDisk = dev;
-    send = vi.fn(async (type: string, payload: any) => {
+    send = vi.fn(async (type: string, payload: unknown) => {
       switch (type) {
         case 'workspace.openLast':
           return workspace;
@@ -31,8 +31,10 @@ describe('EnvironmentStore', () => {
           return { environments: [{ id: 'dev.yaml', name: 'Dev' }], active: null };
         case 'environment.load':
           return onDisk;
-        case 'environment.save':
-          return { id: payload.id, environment: payload.environment };
+        case 'environment.save': {
+          const { id, environment } = payload as BridgeMessages['environment.save']['payload'];
+          return { id, environment };
+        }
         case 'environment.clone':
           return { id: 'dev-copy.yaml', environment: { ...dev, name: 'Dev copy' } };
         default:

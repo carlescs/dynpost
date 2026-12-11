@@ -5,6 +5,7 @@ import { Bridge, BridgeError } from './bridge';
 import { Dialogs } from './dialogs';
 import { FolderSettingsStore } from './folder-settings-store';
 import { WorkspaceStore } from './workspace-store';
+import { answer, BridgeHandlers } from '../testing/bridge-handlers';
 
 const workspace = { name: 'api', root: '/home/me/api', nodes: [] } as unknown as WorkspaceDto;
 
@@ -20,12 +21,10 @@ describe('FolderSettingsStore', () => {
   let workspaceStore: WorkspaceStore;
 
   /** Answers bridge messages by type. */
-  function respond(handlers: Record<string, (payload: any) => unknown>): void {
-    send.mockImplementation(async (type: string, payload: unknown) => {
-      const handler = handlers[type];
-      if (!handler) throw new Error(`Unexpected message ${type}`);
-      return handler(payload);
-    });
+  function respond(handlers: BridgeHandlers): void {
+    send.mockImplementation(async (type: string, payload: unknown) =>
+      answer(handlers, type, payload),
+    );
   }
 
   beforeEach(async () => {

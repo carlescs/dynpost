@@ -98,7 +98,7 @@ public class LoopbackAuthorizationBrowserTests
     [Fact]
     public async Task Authorize_PortInUse_IsAnError()
     {
-        var taken = new TcpListener(IPAddress.Loopback, 0);
+        using var taken = new TcpListener(IPAddress.Loopback, 0);
         taken.Start();
         try
         {
@@ -137,7 +137,7 @@ public class LoopbackAuthorizationBrowserTests
 
     private static int FreePort()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();

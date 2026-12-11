@@ -281,10 +281,11 @@ export class PdfViewer {
     for (const slot of this.slots) {
       slot.task?.cancel();
       slot.cancelText?.();
-      // Fails harmlessly when the document was already destroyed.
       try {
         slot.page.cleanup();
-      } catch {}
+      } catch {
+        // Fails harmlessly when the document was already destroyed.
+      }
       slot.element.remove();
     }
     this.slots = [];
