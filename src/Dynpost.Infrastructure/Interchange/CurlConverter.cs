@@ -215,18 +215,34 @@ public sealed class CurlConverter : ICurlConverter
                 case "--oauth2-bearer":
                     _headers.Add(new KeyValueEntry("Authorization", $"Bearer {arg()}"));
                     break;
-                case var ignored when IgnoredWithValue.Contains(ignored):
-                    arg();
-                    break;
-                case var flag when IgnoredFlags.Contains(flag):
-                    break;
-                case var option when option.StartsWith('-') && option.Length > 1:
-                    _warnings.Add($"Skipped {option}: Dynpost doesn't support it.");
-                    break;
                 default:
-                    AddUrl(word);
+                    ApplyOther(word, arg);
                     break;
             }
+        }
+
+        /// <summary>Skips options Dynpost ignores or doesn't support; any other word is the URL.</summary>
+        private void ApplyOther(string word, Func<string> arg)
+        {
+            if (IgnoredWithValue.Contains(word))
+            {
+                arg();
+                return;
+            }
+
+            // An ignored flag only changes what curl prints, or Dynpost does it anyway.
+            if (IgnoredFlags.Contains(word))
+            {
+                return;
+            }
+
+            if (word.StartsWith('-') && word.Length > 1)
+            {
+                _warnings.Add($"Skipped {word}: Dynpost doesn't support it.");
+                return;
+            }
+
+            AddUrl(word);
         }
 
         private void AddHeader(string header)
