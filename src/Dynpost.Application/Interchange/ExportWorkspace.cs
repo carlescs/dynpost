@@ -66,21 +66,11 @@ public sealed class ExportWorkspace(
 
         var name = WorkspaceTreeBuilder.WorkspaceName(root.Value);
         var foldersWithVariables = new List<WorkspacePath>();
-        List<ExportedExchange>? exchanges = null;
-        ActiveVariables? variables = null;
-        if (exporter.NeedsExchanges)
+        List<ExportedExchange>? exchanges = exporter.NeedsExchanges ? [] : null;
+        var variables = exchanges is null ? Result<ActiveVariables>.Success(ActiveVariables.None) : await ExchangeVariablesAsync(cancellationToken);
+        if (!variables.IsSuccess)
         {
-            exchanges = [];
-            if (environment is not null)
-            {
-                var loaded = await environment.LoadAsync(cancellationToken);
-                if (!loaded.IsSuccess)
-                {
-                    return loaded.Error!;
-                }
-
-                variables = loaded.Value;
-            }
+            return variables.Error!;
         }
 
         var folder = await ToFolderAsync(
@@ -90,54 +80,20 @@ public sealed class ExportWorkspace(
             entries.Value,
             warnings,
             foldersWithVariables,
-            exchanges is null ? null : (exchanges, variables ?? ActiveVariables.None),
+            exchanges is null ? null : (exchanges, variables.Value),
             cancellationToken);
 
-        var exported = new List<EnvironmentDefinition>();
-        if (request.IncludeEnvironments)
+        var exported = request.IncludeEnvironments
+            ? await EnvironmentsAsync(root.Value, warnings, cancellationToken)
+            : Result<List<EnvironmentDefinition>>.Success([]);
+        if (!exported.IsSuccess)
         {
-            var list = await environments.ListAsync(root.Value, cancellationToken);
-            if (!list.IsSuccess)
-            {
-                return list.Error!;
-            }
-
-            foreach (var file in list.Value)
-            {
-                if (file.Environment.IsSuccess)
-                {
-                    // The store reads secret variables without values; make sure of it.
-                    exported.Add(file.Environment.Value with
-                    {
-                        Variables = file.Environment.Value.Variables
-                            .Select(v => v.Secret ? v with { Value = string.Empty } : v)
-                            .ToList(),
-                    });
-                }
-                else
-                {
-                    warnings.Add($"Skipped the environment '{file.Id}': {file.Environment.Error!.Message}");
-                }
-            }
+            return exported.Error!;
         }
 
-        var output = exporter.Export(new RequestCollection(folder, exported) { Exchanges = exchanges ?? [] });
+        var output = exporter.Export(new RequestCollection(folder, exported.Value) { Exchanges = exchanges ?? [] });
         warnings.AddRange(output.Warnings);
-        var withVariables = foldersWithVariables.Count;
-        if (withVariables > 0)
-        {
-            warnings.Add(withVariables == 1
-                ? "1 folder sets variables; folder variables are not exported, so its requests keep their {{references}}."
-                : $"{withVariables} folders set variables; folder variables are not exported, so their requests keep their {{{{references}}}}.");
-        }
-
-        var capturing = CountCapturing(folder);
-        if (capturing > 0)
-        {
-            warnings.Add(capturing == 1
-                ? "1 request captures response values; captures are not exported."
-                : $"{capturing} requests capture response values; captures are not exported.");
-        }
+        AddLeftOutWarnings(warnings, foldersWithVariables.Count, CountCapturing(folder));
 
         var destination = HasExtension(request.Destination) ? request.Destination : request.Destination + exporter.Extension;
         var written = await files.WriteTextAsync(destination, output.Content, cancellationToken);
@@ -146,9 +102,77 @@ public sealed class ExportWorkspace(
             return written.Error!;
         }
 
+        var paths = await WriteCompanionsAsync(destination, output.Companions, warnings, cancellationToken);
+        if (!paths.IsSuccess)
+        {
+            return paths.Error!;
+        }
+
+        return new ExportResultDto(destination, paths.Value, folder.RequestCount, exported.Value.Count, warnings);
+    }
+
+    /// <summary>The variables recorded exchanges are resolved with: the active environment's, if any.</summary>
+    private async Task<Result<ActiveVariables>> ExchangeVariablesAsync(CancellationToken cancellationToken) =>
+        environment is null ? ActiveVariables.None : await environment.LoadAsync(cancellationToken);
+
+    /// <summary>The workspace's environments without secret values; those that can't be read are warned about.</summary>
+    private async Task<Result<List<EnvironmentDefinition>>> EnvironmentsAsync(string root, List<string> warnings, CancellationToken cancellationToken)
+    {
+        var list = await environments.ListAsync(root, cancellationToken);
+        if (!list.IsSuccess)
+        {
+            return list.Error!;
+        }
+
+        var exported = new List<EnvironmentDefinition>();
+        foreach (var file in list.Value)
+        {
+            if (!file.Environment.IsSuccess)
+            {
+                warnings.Add($"Skipped the environment '{file.Id}': {file.Environment.Error!.Message}");
+                continue;
+            }
+
+            // The store reads secret variables without values; make sure of it.
+            exported.Add(file.Environment.Value with
+            {
+                Variables = file.Environment.Value.Variables
+                    .Select(v => v.Secret ? v with { Value = string.Empty } : v)
+                    .ToList(),
+            });
+        }
+
+        return exported;
+    }
+
+    /// <summary>Warns about what the export leaves out: folder variables and response captures.</summary>
+    private static void AddLeftOutWarnings(List<string> warnings, int foldersWithVariables, int capturing)
+    {
+        if (foldersWithVariables > 0)
+        {
+            warnings.Add(foldersWithVariables == 1
+                ? "1 folder sets variables; folder variables are not exported, so its requests keep their {{references}}."
+                : $"{foldersWithVariables} folders set variables; folder variables are not exported, so their requests keep their {{{{references}}}}.");
+        }
+
+        if (capturing > 0)
+        {
+            warnings.Add(capturing == 1
+                ? "1 request captures response values; captures are not exported."
+                : $"{capturing} requests capture response values; captures are not exported.");
+        }
+    }
+
+    /// <summary>Writes the files that go with the export next to it; returns the paths of all written files.</summary>
+    private async Task<Result<List<string>>> WriteCompanionsAsync(
+        string destination,
+        IReadOnlyList<ExportedFile> companions,
+        List<string> warnings,
+        CancellationToken cancellationToken)
+    {
         var paths = new List<string> { destination };
         var directory = Path.GetDirectoryName(destination) ?? string.Empty;
-        foreach (var companion in output.Companions)
+        foreach (var companion in companions)
         {
             var path = FreeFilePath(directory, companion.FileName, paths);
             if (path is null)
@@ -157,16 +181,16 @@ public sealed class ExportWorkspace(
                 continue;
             }
 
-            var companionWritten = await files.WriteTextAsync(path, companion.Content, cancellationToken);
-            if (!companionWritten.IsSuccess)
+            var written = await files.WriteTextAsync(path, companion.Content, cancellationToken);
+            if (!written.IsSuccess)
             {
-                return companionWritten.Error!;
+                return written.Error!;
             }
 
             paths.Add(path);
         }
 
-        return new ExportResultDto(destination, paths, folder.RequestCount, exported.Count, warnings);
+        return paths;
     }
 
     private static int CountCapturing(CollectionFolder folder) =>

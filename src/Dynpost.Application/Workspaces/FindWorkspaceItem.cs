@@ -51,8 +51,9 @@ public sealed class FindWorkspaceItem(
             return Invalid(path);
         }
 
+        var id = kind == Environment ? parsed.FileName : parsed.Value;
         return exists
-            ? new WorkspaceItemDto(parsed.Value, kind, kind == Environment ? parsed.FileName : parsed.Value)
+            ? new WorkspaceItemDto(parsed.Value, kind, id)
             : new Error(ErrorCodes.NotFound, $"'{path}' does not exist.");
     }
 

@@ -164,39 +164,18 @@ public sealed class ActiveEnvironment(
         var secretValues = id is null ? null : stored.Value.GetValueOrDefault(id);
         // Secrets without a value on this computer may take one from the workspace's .env file.
         var dotEnvValues = dotEnv is null ? null : await dotEnv.ReadAsync(root, cancellationToken);
-        var unset = new SortedSet<string>(StringComparer.Ordinal);
-        var variables = new List<EnvironmentVariable>();
-        foreach (var variable in environment?.Variables ?? [])
-        {
-            if (!variable.Secret)
-            {
-                variables.Add(variable);
-            }
-            else if ((secretValues?.GetValueOrDefault(variable.Name) is { Length: > 0 } stored1 ? stored1 : dotEnvValues?.GetValueOrDefault(variable.Name)) is { Length: > 0 } value)
-            {
-                variables.Add(variable with { Value = value });
-            }
-            else
-            {
-                unset.Add(variable.Name);
-            }
-        }
+        var (variables, unset) = WithSecretValues(environment, secretValues, dotEnvValues);
 
-        IReadOnlyDictionary<string, string> capturedValues = new Dictionary<string, string>();
-        if (id is not null)
+        var captured = await LoadCapturedAsync(root, id, cancellationToken);
+        if (!captured.IsSuccess)
         {
-            var captured = await captures.LoadAsync(root, cancellationToken);
-            if (!captured.IsSuccess)
-            {
-                return captured.Error!;
-            }
-
-            capturedValues = captured.Value.GetValueOrDefault(id) ?? new Dictionary<string, string>();
+            return captured.Error!;
         }
 
         // Captured values come from responses: they are used as they are, never expanded as
         // templates, so a value such as "{{token}}" can't refer to other variables or loop. They
         // take part in resolution as placeholders that no file value can contain.
+        var capturedValues = captured.Value;
         var placeholders = capturedValues.Keys
             .Order(StringComparer.Ordinal)
             .Select((name, index) => (Name: name, Placeholder: $"\0captured:{index}\0"))
@@ -211,36 +190,16 @@ public sealed class ActiveEnvironment(
         // Workspace-global variables come last: the environment's (and captured) values win.
         var globalNames = new HashSet<string>(StringComparer.Ordinal);
         var globalSecrets = new List<string>();
-        if (globals is not null)
+        var added = await AddGlobalsAsync(root, variables, unset, globalNames, globalSecrets, dotEnvValues, cancellationToken);
+        if (!added.IsSuccess)
         {
-            var loaded = await GlobalVariables.LoadWithSecretsAsync(globals, secrets, root, cancellationToken, dotEnvValues);
-            if (!loaded.IsSuccess)
-            {
-                return loaded.Error!;
-            }
-
-            var defined = new HashSet<string>(variables.Select(v => v.Name).Concat(unset), StringComparer.Ordinal);
-            foreach (var variable in loaded.Value.Variables.Where(v => !defined.Contains(v.Name)))
-            {
-                variables.Add(variable);
-                globalNames.Add(variable.Name);
-                if (variable.Secret)
-                {
-                    globalSecrets.Add(variable.Name);
-                }
-            }
-
-            unset.UnionWith(loaded.Value.UnsetSecrets.Where(name => !defined.Contains(name)));
+            return added.Error!;
         }
 
         var resolved = VariableSet.Resolve(variables);
         if (resolved.Cycle.Count > 0)
         {
-            var owner = environment is null
-                ? $"the workspace's {GlobalVariables.DisplayName.ToLowerInvariant()}"
-                : resolved.Cycle.Any(globalNames.Contains)
-                    ? $"the environment '{environment.Name}' and the workspace's globals"
-                    : $"the environment '{environment.Name}'";
+            var owner = CycleOwner(environment, resolved.Cycle, globalNames);
             return new Error(ErrorCodes.InvalidRequest, $"{VariableSet.CycleMessage(resolved.Cycle)} Fix {owner}.");
         }
 
@@ -266,5 +225,119 @@ public sealed class ActiveEnvironment(
         {
             Globals = globalNames,
         };
+    }
+
+    /// <summary>
+    /// The environment's variables with their secrets' values (stored on this computer, else from
+    /// <c>.env</c>), and the names of the secrets that have none.
+    /// </summary>
+    private static (List<EnvironmentVariable> Variables, SortedSet<string> Unset) WithSecretValues(
+        EnvironmentDefinition? environment,
+        IReadOnlyDictionary<string, string>? secretValues,
+        IReadOnlyDictionary<string, string>? dotEnvValues)
+    {
+        var unset = new SortedSet<string>(StringComparer.Ordinal);
+        var variables = new List<EnvironmentVariable>();
+        foreach (var variable in environment?.Variables ?? [])
+        {
+            if (!variable.Secret)
+            {
+                variables.Add(variable);
+            }
+            else if (SecretValue(variable.Name, secretValues, dotEnvValues) is { } value)
+            {
+                variables.Add(variable with { Value = value });
+            }
+            else
+            {
+                unset.Add(variable.Name);
+            }
+        }
+
+        return (variables, unset);
+    }
+
+    /// <summary>A secret's stored value, else its <c>.env</c> value; null when neither is set.</summary>
+    private static string? SecretValue(
+        string name,
+        IReadOnlyDictionary<string, string>? secretValues,
+        IReadOnlyDictionary<string, string>? dotEnvValues)
+    {
+        if (secretValues?.GetValueOrDefault(name) is { Length: > 0 } stored)
+        {
+            return stored;
+        }
+
+        return dotEnvValues?.GetValueOrDefault(name) is { Length: > 0 } fromDotEnv ? fromDotEnv : null;
+    }
+
+    /// <summary>The values captured from responses into the environment <paramref name="id"/>.</summary>
+    private async Task<Result<IReadOnlyDictionary<string, string>>> LoadCapturedAsync(string root, string? id, CancellationToken cancellationToken)
+    {
+        if (id is null)
+        {
+            return Result<IReadOnlyDictionary<string, string>>.Success(new Dictionary<string, string>());
+        }
+
+        var captured = await captures.LoadAsync(root, cancellationToken);
+        if (!captured.IsSuccess)
+        {
+            return captured.Error!;
+        }
+
+        return Result<IReadOnlyDictionary<string, string>>.Success(
+            captured.Value.GetValueOrDefault(id) ?? new Dictionary<string, string>());
+    }
+
+    /// <summary>
+    /// Adds the workspace-global variables that <paramref name="variables"/> and
+    /// <paramref name="unset"/> don't define, recording their names and which are secrets.
+    /// </summary>
+    private async Task<Result<Unit>> AddGlobalsAsync(
+        string root,
+        List<EnvironmentVariable> variables,
+        SortedSet<string> unset,
+        HashSet<string> globalNames,
+        List<string> globalSecrets,
+        IReadOnlyDictionary<string, string>? dotEnvValues,
+        CancellationToken cancellationToken)
+    {
+        if (globals is null)
+        {
+            return Unit.Value;
+        }
+
+        var loaded = await GlobalVariables.LoadWithSecretsAsync(globals, secrets, root, cancellationToken, dotEnvValues);
+        if (!loaded.IsSuccess)
+        {
+            return loaded.Error!;
+        }
+
+        var defined = new HashSet<string>(variables.Select(v => v.Name).Concat(unset), StringComparer.Ordinal);
+        foreach (var variable in loaded.Value.Variables.Where(v => !defined.Contains(v.Name)))
+        {
+            variables.Add(variable);
+            globalNames.Add(variable.Name);
+            if (variable.Secret)
+            {
+                globalSecrets.Add(variable.Name);
+            }
+        }
+
+        unset.UnionWith(loaded.Value.UnsetSecrets.Where(name => !defined.Contains(name)));
+        return Unit.Value;
+    }
+
+    /// <summary>Where a cycle can be fixed, for its error message.</summary>
+    private static string CycleOwner(EnvironmentDefinition? environment, IReadOnlyList<string> cycle, HashSet<string> globalNames)
+    {
+        if (environment is null)
+        {
+            return $"the workspace's {GlobalVariables.DisplayName.ToLowerInvariant()}";
+        }
+
+        return cycle.Any(globalNames.Contains)
+            ? $"the environment '{environment.Name}' and the workspace's globals"
+            : $"the environment '{environment.Name}'";
     }
 }

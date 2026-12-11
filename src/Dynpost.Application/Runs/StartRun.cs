@@ -145,7 +145,59 @@ public sealed class StartRun(
             return new Error(ErrorCodes.AlreadyExists, "This plan is already running.");
         }
 
-        var text = await store.ReadAsync(root.Value, planPath.Value, cancellationToken);
+        var read = await ReadPlanAsync(root.Value, planPath.Value, confirmLarge, cancellationToken);
+        if (!read.IsSuccess)
+        {
+            return read.Error!;
+        }
+
+        var plan = read.Value;
+        var requests = await ReadRequestsAsync(root.Value, plan, cancellationToken);
+        if (!requests.IsSuccess)
+        {
+            return requests.Error!;
+        }
+
+        var (definitions, inherited) = requests.Value;
+        var rows = await ReadRowsAsync(root.Value, plan, cancellationToken);
+        if (!rows.IsSuccess)
+        {
+            return rows.Error!;
+        }
+
+        var bodies = await ReadBodiesAsync(root.Value, plan, definitions, cancellationToken);
+        if (!bodies.IsSuccess)
+        {
+            return bodies.Error!;
+        }
+
+        var loaded = await LoadEnvironmentsAsync(root.Value, plan, cancellationToken);
+        if (!loaded.IsSuccess)
+        {
+            return loaded.Error!;
+        }
+
+        var (environments, selected) = loaded.Value;
+        if (CheckFolderVariables(inherited, environments, selected) is { } folderError)
+        {
+            return folderError;
+        }
+
+        var startedAt = time.GetUtcNow();
+        var runId = $"{startedAt:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
+        var environmentNames = environments
+            .Select(pair => KeyValuePair.Create(pair.Key, pair.Value.EnvironmentName ?? pair.Key))
+            .ToList();
+        var run = new ActiveRun(runId, root.Value, planPath.Value.Value, plan, startedAt, environmentNames);
+        registry.Add(run);
+        _ = Task.Run(() => ExecuteRunAsync(run, definitions, inherited, bodies.Value, rows.Value, environments, selected), CancellationToken.None);
+        return new StartedRunDto(runId);
+    }
+
+    /// <summary>The plan at <paramref name="path"/>, valid and without its disabled requests.</summary>
+    private async Task<Result<RunPlan>> ReadPlanAsync(string root, WorkspacePath path, bool confirmLarge, CancellationToken cancellationToken)
+    {
+        var text = await store.ReadAsync(root, path, cancellationToken);
         if (!text.IsSuccess)
         {
             return text.Error!;
@@ -157,16 +209,14 @@ public sealed class StartRun(
             return parsed.Error!;
         }
 
-        var plan = parsed.Value;
-        var problems = plan.Validate();
+        var problems = parsed.Value.Validate();
         if (problems.Count > 0)
         {
             return new Error(ErrorCodes.InvalidFile, string.Join(" ", problems));
         }
 
         // Disabled requests are not sent, so their files don't even need to exist.
-        plan = plan.WithoutDisabledRequests();
-
+        var plan = parsed.Value.WithoutDisabledRequests();
         if (plan.Load.Threads > RunPlan.WarnThreads && !confirmLarge)
         {
             return new Error(
@@ -174,38 +224,24 @@ public sealed class StartRun(
                 $"This run starts {plan.Load.Threads} threads, which is a lot for a desktop app.");
         }
 
+        return plan;
+    }
+
+    /// <summary>The plan's requests, by path, with what they inherit from their folders.</summary>
+    private async Task<Result<(Dictionary<string, HttpRequestDefinition> Definitions, Dictionary<string, InheritedDefaults> Inherited)>> ReadRequestsAsync(
+        string root,
+        RunPlan plan,
+        CancellationToken cancellationToken)
+    {
         var definitions = new Dictionary<string, HttpRequestDefinition>(StringComparer.Ordinal);
         var inherited = new Dictionary<string, InheritedDefaults>(StringComparer.Ordinal);
         var broken = new List<string>();
         foreach (var request in plan.Requests.DistinctBy(r => r.Value))
         {
-            if (!repository.FileExists(root.Value, request))
-            {
-                broken.Add($"'{request}' does not exist");
-                continue;
-            }
-
-            var read = await repository.ReadRequestAsync(root.Value, request, cancellationToken);
-            var defaults = InheritedDefaults.None;
+            var read = await ReadRequestAsync(root, request, cancellationToken);
             if (read.IsSuccess)
             {
-                // Sent as from the editor: with the headers, auth and variables of the folders it is in.
-                var found = await inheritance.ForFolderAsync(root.Value, request.Parent, cancellationToken);
-                if (found.IsSuccess)
-                {
-                    defaults = found.Value;
-                    read = defaults.Apply(read.Value);
-                }
-                else
-                {
-                    read = found.Error!;
-                }
-            }
-
-            if (read.IsSuccess)
-            {
-                definitions[request.Value] = read.Value;
-                inherited[request.Value] = defaults;
+                (definitions[request.Value], inherited[request.Value]) = read.Value;
             }
             else
             {
@@ -218,23 +254,67 @@ public sealed class StartRun(
             return new Error(ErrorCodes.InvalidRequest, $"The plan refers to requests that can't be used: {string.Join("; ", broken)}.");
         }
 
-        IReadOnlyList<IReadOnlyDictionary<string, string>> rows = [];
-        if (plan.Data is { } data)
+        return (definitions, inherited);
+    }
+
+    /// <summary>
+    /// A request of the plan as it is sent from the editor: with the headers, auth and variables of
+    /// the folders it is in.
+    /// </summary>
+    private async Task<Result<(HttpRequestDefinition Definition, InheritedDefaults Defaults)>> ReadRequestAsync(
+        string root,
+        WorkspacePath request,
+        CancellationToken cancellationToken)
+    {
+        if (!repository.FileExists(root, request))
         {
-            var read = await dataReader.ReadCsvAsync(root.Value, data.File, cancellationToken);
-            if (!read.IsSuccess)
-            {
-                return read.Error!;
-            }
-
-            if (read.Value.Count == 0)
-            {
-                return new Error(ErrorCodes.InvalidFile, $"The data file '{data.File}' has no rows.");
-            }
-
-            rows = read.Value;
+            return new Error(ErrorCodes.NotFound, $"'{request}' does not exist");
         }
 
+        var read = await repository.ReadRequestAsync(root, request, cancellationToken);
+        if (!read.IsSuccess)
+        {
+            return read.Error!;
+        }
+
+        var found = await inheritance.ForFolderAsync(root, request.Parent, cancellationToken);
+        if (!found.IsSuccess)
+        {
+            return found.Error!;
+        }
+
+        return (found.Value.Apply(read.Value), found.Value);
+    }
+
+    /// <summary>The rows of the plan's data file; none without one.</summary>
+    private async Task<Result<IReadOnlyList<IReadOnlyDictionary<string, string>>>> ReadRowsAsync(string root, RunPlan plan, CancellationToken cancellationToken)
+    {
+        if (plan.Data is not { } data)
+        {
+            return Result<IReadOnlyList<IReadOnlyDictionary<string, string>>>.Success([]);
+        }
+
+        var read = await dataReader.ReadCsvAsync(root, data.File, cancellationToken);
+        if (!read.IsSuccess)
+        {
+            return read.Error!;
+        }
+
+        if (read.Value.Count == 0)
+        {
+            return new Error(ErrorCodes.InvalidFile, $"The data file '{data.File}' has no rows.");
+        }
+
+        return read;
+    }
+
+    /// <summary>The files of the requests whose bodies come from a folder, by request path.</summary>
+    private async Task<Result<Dictionary<string, BodyFeed>>> ReadBodiesAsync(
+        string root,
+        RunPlan plan,
+        Dictionary<string, HttpRequestDefinition> definitions,
+        CancellationToken cancellationToken)
+    {
         var bodies = new Dictionary<string, BodyFeed>(StringComparer.Ordinal);
         foreach (var (request, source) in plan.BodySources)
         {
@@ -244,7 +324,7 @@ public sealed class StartRun(
                 return new Error(ErrorCodes.InvalidRequest, $"'{request}' {why}.");
             }
 
-            var files = await bodyReader.ReadFolderAsync(root.Value, source.Folder, source.Pattern, RunBodies.UsesText(type), cancellationToken);
+            var files = await bodyReader.ReadFolderAsync(root, source.Folder, source.Pattern, RunBodies.UsesText(type), cancellationToken);
             if (!files.IsSuccess)
             {
                 return files.Error!;
@@ -253,11 +333,19 @@ public sealed class StartRun(
             bodies[request] = new BodyFeed(files.Value, new DataCursor(files.Value.Count, source.Mode, source.OnEof, plan.Load.Threads));
         }
 
-        // The plan's own environments, if it lists any, else the one selected in the app.
+        return bodies;
+    }
+
+    /// <summary>The plan's own environments, if it lists any, else the one selected in the app.</summary>
+    private async Task<Result<(Dictionary<string, ActiveVariables> Environments, ActiveVariables Selected)>> LoadEnvironmentsAsync(
+        string root,
+        RunPlan plan,
+        CancellationToken cancellationToken)
+    {
         var environments = new Dictionary<string, ActiveVariables>(StringComparer.Ordinal);
         foreach (var environmentPath in plan.EnvironmentList.DistinctBy(e => e.Value))
         {
-            var loaded = await environment.LoadInAsync(root.Value, environmentPath.FileName, cancellationToken);
+            var loaded = await environment.LoadInAsync(root, environmentPath.FileName, cancellationToken);
             if (!loaded.IsSuccess)
             {
                 return loaded.Error!.Code == ErrorCodes.NotFound
@@ -268,40 +356,33 @@ public sealed class StartRun(
             environments[environmentPath.Value] = loaded.Value;
         }
 
-        var selected = ActiveVariables.None;
-        if (environments.Count == 0)
+        if (environments.Count > 0)
         {
-            var loaded = await environment.LoadInAsync(root.Value, cancellationToken);
-            if (!loaded.IsSuccess)
-            {
-                return loaded.Error!;
-            }
-
-            selected = loaded.Value;
+            return (environments, ActiveVariables.None);
         }
 
-        // Folder variables in a loop are reported before the run starts rather than on every sample.
-        foreach (var defaults in inherited.Values.Distinct())
+        var selected = await environment.LoadInAsync(root, cancellationToken);
+        return selected.IsSuccess ? (environments, selected.Value) : selected.Error!;
+    }
+
+    /// <summary>Folder variables in a loop, reported before the run starts rather than on every sample.</summary>
+    private static Error? CheckFolderVariables(
+        Dictionary<string, InheritedDefaults> inherited,
+        Dictionary<string, ActiveVariables> environments,
+        ActiveVariables selected)
+    {
+        IReadOnlyList<ActiveVariables> all = environments.Count == 0 ? [selected] : environments.Values.ToList();
+        var checks = inherited.Values.Distinct()
+            .SelectMany(defaults => all.Select(variables => FolderInheritance.WithVariables(defaults, variables)));
+        foreach (var checkedVariables in checks)
         {
-            foreach (var variables in environments.Count == 0 ? [selected] : environments.Values.ToList())
+            if (!checkedVariables.IsSuccess)
             {
-                var checkedVariables = FolderInheritance.WithVariables(defaults, variables);
-                if (!checkedVariables.IsSuccess)
-                {
-                    return checkedVariables.Error!;
-                }
+                return checkedVariables.Error;
             }
         }
 
-        var startedAt = time.GetUtcNow();
-        var runId = $"{startedAt:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
-        var environmentNames = environments
-            .Select(pair => KeyValuePair.Create(pair.Key, pair.Value.EnvironmentName ?? pair.Key))
-            .ToList();
-        var run = new ActiveRun(runId, root.Value, planPath.Value.Value, plan, startedAt, environmentNames);
-        registry.Add(run);
-        _ = Task.Run(() => ExecuteRunAsync(run, definitions, inherited, bodies, rows, environments, selected), CancellationToken.None);
-        return new StartedRunDto(runId);
+        return null;
     }
 
     private async Task ExecuteRunAsync(
@@ -378,99 +459,145 @@ public sealed class StartRun(
     {
         var run = context.Run;
         var load = run.Plan.Load;
-        var token = run.Cancellation.Token;
         var random = new Random(thread * 7919);
         run.ThreadStarted();
         try
         {
             var delay = RunScheduling.StartDelay(thread, load.Threads, load.RampUp);
-            if (delay > TimeSpan.Zero && !await WaitWithinRunAsync(run, delay, token))
+            if (delay > TimeSpan.Zero && !await WaitWithinRunAsync(run, delay, run.Cancellation.Token))
             {
                 return;
             }
 
-            var first = true;
+            var pacing = new ThreadPacing(thread, random);
             for (var iteration = 0; load.Iterations is null || iteration < load.Iterations; iteration++)
             {
-                if (TimeUp(run))
+                if (!await RunIterationAsync(context, pacing, iteration))
                 {
                     break;
-                }
-
-                IReadOnlyDictionary<string, string>? row = null;
-                if (context.Cursor is { } cursor)
-                {
-                    if (cursor.Next(thread) is not { } index)
-                    {
-                        break;
-                    }
-
-                    row = context.Rows[index];
-                }
-
-                // Each environment of the iteration sends the iteration's requests, in turn.
-                var requests = context.Picker.ForIteration(thread, iteration, random);
-                foreach (var (environmentPath, variables) in context.EnvironmentsFor(thread, iteration, random))
-                {
-                    var values = row is null
-                        ? variables.Values
-                        : variables.Values.Concat(row).GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.Last().Value, StringComparer.Ordinal);
-
-                    foreach (var request in requests)
-                    {
-                        if (!first)
-                        {
-                            var think = RunScheduling.ThinkTime(load, random);
-                            if (think > TimeSpan.Zero && !await WaitWithinRunAsync(run, think, token))
-                            {
-                                return;
-                            }
-                        }
-
-                        first = false;
-                        if (TimeUp(run))
-                        {
-                            return;
-                        }
-
-                        if (context.Limiter is { } limiter)
-                        {
-                            var wait = limiter.Reserve(run.Now.Ticks);
-                            if (wait > TimeSpan.Zero && !await WaitWithinRunAsync(run, wait, token))
-                            {
-                                return;
-                            }
-                        }
-
-                        if (TimeUp(run))
-                        {
-                            return;
-                        }
-
-                        RunBodyFile? bodyFile = null;
-                        if (context.Bodies.TryGetValue(request.Value, out var feed))
-                        {
-                            // A body folder that runs out with 'onEof: stop' ends the thread, like CSV data.
-                            if (feed.Cursor.Next(thread) is not { } index)
-                            {
-                                return;
-                            }
-
-                            bodyFile = feed.Files[index];
-                        }
-
-                        await SampleAsync(context, environmentPath, variables, request, thread, iteration, values, row, bodyFile);
-                    }
                 }
             }
         }
         catch (OperationCanceledException)
         {
+            // The run was stopped: the thread just ends.
         }
         finally
         {
             run.ThreadEnded();
         }
+    }
+
+    /// <summary>A thread's number, its random numbers, and whether it has sent a request yet (none waits before the first).</summary>
+    private sealed class ThreadPacing(int thread, Random random)
+    {
+        public int Thread { get; } = thread;
+
+        public Random Random { get; } = random;
+
+        public bool Started { get; set; }
+    }
+
+    /// <summary>Sends one iteration's requests with each of its environments; false when the thread is done.</summary>
+    private async Task<bool> RunIterationAsync(ThreadContext context, ThreadPacing pacing, int iteration)
+    {
+        if (TimeUp(context.Run))
+        {
+            return false;
+        }
+
+        IReadOnlyDictionary<string, string>? row = null;
+        if (context.Cursor is { } cursor)
+        {
+            if (cursor.Next(pacing.Thread) is not { } index)
+            {
+                return false;
+            }
+
+            row = context.Rows[index];
+        }
+
+        // Each environment of the iteration sends the iteration's requests, in turn.
+        var requests = context.Picker.ForIteration(pacing.Thread, iteration, pacing.Random);
+        foreach (var (environmentPath, variables) in context.EnvironmentsFor(pacing.Thread, iteration, pacing.Random))
+        {
+            var values = row is null
+                ? variables.Values
+                : variables.Values.Concat(row).GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.Last().Value, StringComparer.Ordinal);
+            foreach (var request in requests)
+            {
+                var sample = new SampleSlot(request, pacing.Thread, iteration, environmentPath, variables, values, row);
+                if (!await SendNextAsync(context, pacing, sample))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>One request to send: where it is in the run, and the variables it is sent with.</summary>
+    private sealed record SampleSlot(
+        WorkspacePath Path,
+        int Thread,
+        int Iteration,
+        string? EnvironmentPath,
+        ActiveVariables Variables,
+        IReadOnlyDictionary<string, string> Values,
+        IReadOnlyDictionary<string, string>? Row);
+
+    /// <summary>
+    /// Waits for the think time and the rate limit, then sends the request; false when the thread
+    /// is done (the run's time is up, or a body folder ran out).
+    /// </summary>
+    private async Task<bool> SendNextAsync(ThreadContext context, ThreadPacing pacing, SampleSlot slot)
+    {
+        var run = context.Run;
+        var token = run.Cancellation.Token;
+        if (pacing.Started)
+        {
+            var think = RunScheduling.ThinkTime(run.Plan.Load, pacing.Random);
+            if (think > TimeSpan.Zero && !await WaitWithinRunAsync(run, think, token))
+            {
+                return false;
+            }
+        }
+
+        pacing.Started = true;
+        if (TimeUp(run))
+        {
+            return false;
+        }
+
+        if (context.Limiter is { } limiter)
+        {
+            var wait = limiter.Reserve(run.Now.Ticks);
+            if (wait > TimeSpan.Zero && !await WaitWithinRunAsync(run, wait, token))
+            {
+                return false;
+            }
+        }
+
+        if (TimeUp(run))
+        {
+            return false;
+        }
+
+        RunBodyFile? bodyFile = null;
+        if (context.Bodies.TryGetValue(slot.Path.Value, out var feed))
+        {
+            // A body folder that runs out with 'onEof: stop' ends the thread, like CSV data.
+            if (feed.Cursor.Next(pacing.Thread) is not { } index)
+            {
+                return false;
+            }
+
+            bodyFile = feed.Files[index];
+        }
+
+        await SampleAsync(context, slot, bodyFile);
+        return true;
     }
 
     private static bool TimeUp(ActiveRun run) =>
@@ -497,19 +624,11 @@ public sealed class StartRun(
         return !TimeUp(run);
     }
 
-    private async Task SampleAsync(
-        ThreadContext context,
-        string? environmentPath,
-        ActiveVariables variables,
-        WorkspacePath path,
-        int thread,
-        int iteration,
-        IReadOnlyDictionary<string, string> values,
-        IReadOnlyDictionary<string, string>? row,
-        RunBodyFile? bodyFile)
+    private async Task SampleAsync(ThreadContext context, SampleSlot slot, RunBodyFile? bodyFile)
     {
         var run = context.Run;
         var token = run.Cancellation.Token;
+        var (path, _, _, environmentPath, variables, values, row) = slot;
         var definition = context.Definitions[path.Value];
         // The folders' variables are defaults: the environment's and the CSV row's win over them.
         // The workspace globals are less specific than a folder's variables; a CSV value isn't.
@@ -522,58 +641,23 @@ public sealed class StartRun(
             definition = definition with { Body = RunBodies.Replace(definition.Body, bodyFile) };
         }
 
-        var bodyPath = bodyFile?.Path.Value;
-        var method = definition.Body.Type == BodyType.Graphql ? "POST" : definition.Method.ToName();
-        var at = run.Now;
+        var site = new SampleSite(
+            slot,
+            run.Now,
+            definition.Body.Type == BodyType.Graphql ? "POST" : definition.Method.ToName(),
+            bodyFile?.Path.Value,
+            context.Environments.Count == 0 ? null : variables.EnvironmentName);
 
-        var environmentName = context.Environments.Count == 0 ? null : variables.EnvironmentName;
-
-        SampleDto Failure(string reason, double latency = 0, int? status = null, string? url = null, string? preview = null) =>
-            new(path.Value, thread, iteration, (long)at.TotalMilliseconds, Math.Round(latency, 1), status, reason, method, url, row, preview, bodyPath, Environment: environmentName);
-
-        var oauth = definition.Auth as OAuth2Auth;
-        var prepared = RequestPreparation.Prepare(definition, values, oauth is null ? null : "token", run.Root);
-        if (!prepared.IsValid)
+        var (outgoing, failure) = await OutgoingAsync(run, definition, variables, values);
+        if (outgoing is null)
         {
-            run.Add(path, Failure(variables.Explain(prepared.Errors, prepared.MissingVariables)), 0, 0, environmentPath);
+            // No failure: the run was stopped while a token was obtained.
+            if (failure is not null)
+            {
+                run.Add(path, site.Failure(failure), 0, 0, environmentPath);
+            }
+
             return;
-        }
-
-        var outgoing = prepared.Request!;
-        if (oauth is not null)
-        {
-            var resolution = OAuth2Flow.Resolve(oauth, values);
-            if (!resolution.IsValid)
-            {
-                run.Add(path, Failure(variables.Explain(resolution.Errors, resolution.MissingVariables)), 0, 0, environmentPath);
-                return;
-            }
-
-            var accessToken = await tokens.GetAsync(resolution.Settings!, run.Root, variables.EnvironmentId, token);
-            if (!accessToken.IsSuccess)
-            {
-                if (token.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                run.Add(path, Failure(accessToken.Error!.Message), 0, 0, environmentPath);
-                return;
-            }
-
-            outgoing = RequestPreparation.Prepare(definition, values, accessToken.Value.AccessToken, run.Root).Request!;
-        }
-
-        if (certificates is not null)
-        {
-            var certificate = await ClientCertificates.ForAsync(certificates, run.Root, variables.EnvironmentId, outgoing.Url, token);
-            if (!certificate.IsSuccess)
-            {
-                run.Add(path, Failure(certificate.Error!.Message), 0, 0, environmentPath);
-                return;
-            }
-
-            outgoing = outgoing with { ClientCertificate = certificate.Value };
         }
 
         IReadOnlyCollection<string> sensitiveParams = definition.Auth is ApiKeyAuth { In: ApiKeyLocation.Query } apiKey
@@ -600,19 +684,80 @@ public sealed class StartRun(
         var latency = watch.Elapsed.TotalMilliseconds;
         if (!response.IsSuccess)
         {
-            run.Add(path, Failure(response.Error!.Message, latency, url: url), sent, 0, environmentPath);
+            run.Add(path, site.Failure(response.Error!.Message, latency, url: url), sent, 0, environmentPath);
             return;
         }
 
-        var data = response.Value;
+        await RecordAsync(run, site, response.Value, latency, url, sent);
+    }
+
+    /// <summary>Where and how a sample was sent, which every sample of it reports.</summary>
+    private sealed record SampleSite(SampleSlot Slot, TimeSpan At, string Method, string? BodyPath, string? EnvironmentName)
+    {
+        public SampleDto Failure(string reason, double latency = 0, int? status = null, string? url = null, string? preview = null) =>
+            new(Slot.Path.Value, Slot.Thread, Slot.Iteration, (long)At.TotalMilliseconds, Math.Round(latency, 1), status, reason, Method, url, Slot.Row, preview, BodyPath, Environment: EnvironmentName);
+    }
+
+    /// <summary>
+    /// The request to send, with its OAuth 2.0 token and client certificate; or why it can't be
+    /// sent. Both are null when the run was stopped while the token was obtained.
+    /// </summary>
+    private async Task<(OutgoingRequest? Request, string? Failure)> OutgoingAsync(
+        ActiveRun run,
+        HttpRequestDefinition definition,
+        ActiveVariables variables,
+        IReadOnlyDictionary<string, string> values)
+    {
+        var token = run.Cancellation.Token;
+        var oauth = definition.Auth as OAuth2Auth;
+        var prepared = RequestPreparation.Prepare(definition, values, oauth is null ? null : "token", run.Root);
+        if (!prepared.IsValid)
+        {
+            return (null, variables.Explain(prepared.Errors, prepared.MissingVariables));
+        }
+
+        var outgoing = prepared.Request!;
+        if (oauth is not null)
+        {
+            var resolution = OAuth2Flow.Resolve(oauth, values);
+            if (!resolution.IsValid)
+            {
+                return (null, variables.Explain(resolution.Errors, resolution.MissingVariables));
+            }
+
+            var accessToken = await tokens.GetAsync(resolution.Settings!, run.Root, variables.EnvironmentId, token);
+            if (!accessToken.IsSuccess)
+            {
+                return (null, token.IsCancellationRequested ? null : accessToken.Error!.Message);
+            }
+
+            outgoing = RequestPreparation.Prepare(definition, values, accessToken.Value.AccessToken, run.Root).Request!;
+        }
+
+        if (certificates is not null)
+        {
+            var certificate = await ClientCertificates.ForAsync(certificates, run.Root, variables.EnvironmentId, outgoing.Url, token);
+            if (!certificate.IsSuccess)
+            {
+                return (null, certificate.Error!.Message);
+            }
+
+            outgoing = outgoing with { ClientCertificate = certificate.Value };
+        }
+
+        return (outgoing, null);
+    }
+
+    /// <summary>Checks a response against the plan's assertions and adds its sample, saving the response when asked to.</summary>
+    private async Task RecordAsync(ActiveRun run, SampleSite site, HttpResponseData data, double latency, string url, int sent)
+    {
+        var path = site.Slot.Path;
         var assertions = run.Plan.AssertionsFor(path);
         var contentType = data.Headers.FirstOrDefault(h => h.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)).Value;
         var (mediaType, charset) = ResponseBodyDecoder.ParseContentType(contentType);
-        string? body = null;
-        if (assertions.Any(a => a.BodyContains is not null || a.BodyNotContains is not null))
-        {
-            body = ResponseBodyDecoder.Decode(data.Body, mediaType, charset).Body;
-        }
+        var body = assertions.Any(a => a.BodyContains is not null || a.BodyNotContains is not null)
+            ? ResponseBodyDecoder.Decode(data.Body, mediaType, charset).Body
+            : null;
         var reason = FailureReason(assertions, data, body, latency);
         // Only samples that are kept (in the log, or as failures) get a preview of their response.
         var kept = reason is not null || run.LogHasRoom;
@@ -625,23 +770,24 @@ public sealed class StartRun(
             var saved = await runStore.SaveResponseAsync(run.Root, run.RunId, name, data.Body, CancellationToken.None);
             file = saved.IsSuccess ? name : null;
         }
+
         var sample = new SampleDto(
             path.Value,
-            thread,
-            iteration,
-            (long)at.TotalMilliseconds,
+            site.Slot.Thread,
+            site.Slot.Iteration,
+            (long)site.At.TotalMilliseconds,
             Math.Round(latency, 1),
             data.StatusCode,
             reason,
-            method,
+            site.Method,
             url,
-            row,
+            site.Slot.Row,
             kept && !pdf ? ActiveRun.Preview(data.Body) : null,
-            bodyPath,
+            site.BodyPath,
             mediaType,
             file,
-            environmentName);
-        run.Add(path, sample, data.BytesSent > 0 ? data.BytesSent : sent, data.Body.LongLength, environmentPath);
+            site.EnvironmentName);
+        run.Add(path, sample, data.BytesSent > 0 ? data.BytesSent : sent, data.Body.LongLength, site.Slot.EnvironmentPath);
     }
 
     /// <summary>
@@ -656,29 +802,34 @@ public sealed class StartRun(
             return $"HTTP {response.StatusCode}";
         }
 
-        foreach (var assertion in assertions)
+        return assertions.Select(assertion => AssertionFailure(assertion, response, body, latencyMs)).FirstOrDefault(reason => reason is not null);
+    }
+
+    /// <summary>Why a response fails one assertion; <c>null</c> when it passes.</summary>
+    private static string? AssertionFailure(RunAssertion assertion, HttpResponseData response, string? body, double latencyMs)
+    {
+        if (assertion.Status.Count > 0 && !assertion.Status.Any(p => RunText.StatusMatches(p, response.StatusCode)))
         {
-            if (assertion.Status.Count > 0 && !assertion.Status.Any(p => RunText.StatusMatches(p, response.StatusCode)))
-            {
-                return $"Expected status {string.Join(" or ", assertion.Status)}, got {response.StatusCode}";
-            }
-
-            if (assertion.MaxTime is { } max && latencyMs > max.TotalMilliseconds)
-            {
-                return $"Took {latencyMs:0}ms, more than {RunText.FormatDuration(max)}";
-            }
-
-            if (assertion.BodyContains is { } contains && body is not null && !body.Contains(contains, StringComparison.Ordinal))
-            {
-                return $"Body doesn't contain '{contains}'";
-            }
-
-            if (assertion.BodyNotContains is { } notContains && body is not null && body.Contains(notContains, StringComparison.Ordinal))
-            {
-                return $"Body contains '{notContains}'";
-            }
+            return $"Expected status {string.Join(" or ", assertion.Status)}, got {response.StatusCode}";
         }
 
-        return null;
+        if (assertion.MaxTime is { } max && latencyMs > max.TotalMilliseconds)
+        {
+            return $"Took {latencyMs:0}ms, more than {RunText.FormatDuration(max)}";
+        }
+
+        if (body is null)
+        {
+            return null;
+        }
+
+        if (assertion.BodyContains is { } contains && !body.Contains(contains, StringComparison.Ordinal))
+        {
+            return $"Body doesn't contain '{contains}'";
+        }
+
+        return assertion.BodyNotContains is { } notContains && body.Contains(notContains, StringComparison.Ordinal)
+            ? $"Body contains '{notContains}'"
+            : null;
     }
 }

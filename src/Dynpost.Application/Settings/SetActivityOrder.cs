@@ -23,10 +23,11 @@ public sealed class SetActivityOrder(IAppSettingsStore store)
             return new Error(InvalidOrderCode, "The activity order must list distinct, non-empty view ids.");
         }
 
+        IReadOnlyList<string>? stored = order.Count == 0 ? null : [.. order];
         var saved = await store.UpdateAsync(
             settings => settings.ActivityOrder is { } current && current.SequenceEqual(order)
                 ? settings
-                : settings with { ActivityOrder = order.Count == 0 ? null : [.. order] },
+                : settings with { ActivityOrder = stored },
             cancellationToken);
         return saved.IsSuccess ? AppSettingsDto.From(saved.Value) : saved.Error!;
     }

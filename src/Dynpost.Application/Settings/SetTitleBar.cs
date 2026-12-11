@@ -10,10 +10,12 @@ public sealed class SetTitleBar(IAppSettingsStore store)
 {
     public async Task<Result<AppSettingsDto>> ExecuteAsync(bool native, CancellationToken cancellationToken = default)
     {
+        // Stored only when set, so the default leaves no trace in the settings file.
+        bool? stored = native ? true : null;
         var saved = await store.UpdateAsync(
             settings => (settings.NativeTitleBar ?? false) == native
                 ? settings
-                : settings with { NativeTitleBar = native ? true : null },
+                : settings with { NativeTitleBar = stored },
             cancellationToken);
         return saved.IsSuccess ? AppSettingsDto.From(saved.Value) : saved.Error!;
     }
