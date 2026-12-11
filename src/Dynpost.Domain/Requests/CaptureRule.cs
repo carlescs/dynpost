@@ -54,16 +54,7 @@ public static class CaptureExpression
 
         if (text.StartsWith(HeaderPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            var name = text[HeaderPrefix.Length..].Trim();
-            if (name.Length == 0 || name.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c == ':'))
-            {
-                error = $"'{text}' doesn't name a header; write header:Name, such as header:ETag.";
-                return false;
-            }
-
-            source = new HeaderCaptureSource(name);
-            error = string.Empty;
-            return true;
+            return TryParseHeader(text, out source, out error);
         }
 
         if (text[0] != '$')
@@ -76,60 +67,81 @@ public static class CaptureExpression
         var i = 1;
         while (i < text.Length)
         {
-            if (text[i] == '.')
+            var step = text[i] switch
             {
-                var start = ++i;
-                while (i < text.Length && text[i] is not ('.' or '['))
-                {
-                    i++;
-                }
-
-                var name = text[start..i];
-                if (name.Length == 0 || name == "*" || name.Any(c => char.IsWhiteSpace(c) || c is ']' or '\'' or '"'))
-                {
-                    return Invalid(text, out error);
-                }
-
-                steps.Add(JsonPathStep.Member(name));
-            }
-            else if (text[i] == '[')
-            {
-                var start = i + 1;
-                if (start < text.Length && text[start] is '\'' or '"')
-                {
-                    // A quoted name may contain anything but its quote, ']' included.
-                    var quote = text[start];
-                    var end = text.IndexOf(quote, start + 1);
-                    if (end < 0 || end + 1 >= text.Length || text[end + 1] != ']')
-                    {
-                        return Invalid(text, out error);
-                    }
-
-                    steps.Add(JsonPathStep.Member(text[(start + 1)..end]));
-                    i = end + 2;
-                }
-                else
-                {
-                    var close = text.IndexOf(']', start);
-                    if (close < 0
-                        || !int.TryParse(text[start..close], NumberStyles.None, CultureInfo.InvariantCulture, out var index))
-                    {
-                        return Invalid(text, out error);
-                    }
-
-                    steps.Add(JsonPathStep.At(index));
-                    i = close + 1;
-                }
-            }
-            else
+                '.' => ReadMember(text, ref i),
+                '[' => ReadBracket(text, ref i),
+                _ => null,
+            };
+            if (step is null)
             {
                 return Invalid(text, out error);
             }
+
+            steps.Add(step);
         }
 
         source = new JsonCaptureSource(steps);
         error = string.Empty;
         return true;
+    }
+
+    private static bool TryParseHeader(string text, out CaptureSource source, out string error)
+    {
+        source = null!;
+        var name = text[HeaderPrefix.Length..].Trim();
+        if (name.Length == 0 || name.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c == ':'))
+        {
+            error = $"'{text}' doesn't name a header; write header:Name, such as header:ETag.";
+            return false;
+        }
+
+        source = new HeaderCaptureSource(name);
+        error = string.Empty;
+        return true;
+    }
+
+    /// <summary>Reads a <c>.name</c> step at <paramref name="i"/>; null when it isn't a valid one.</summary>
+    private static JsonPathStep? ReadMember(string text, ref int i)
+    {
+        var start = ++i;
+        while (i < text.Length && text[i] is not ('.' or '['))
+        {
+            i++;
+        }
+
+        var name = text[start..i];
+        return name.Length == 0 || name == "*" || name.Any(c => char.IsWhiteSpace(c) || c is ']' or '\'' or '"')
+            ? null
+            : JsonPathStep.Member(name);
+    }
+
+    /// <summary>Reads a <c>['name']</c>, <c>["name"]</c> or <c>[index]</c> step at <paramref name="i"/>; null when it isn't a valid one.</summary>
+    private static JsonPathStep? ReadBracket(string text, ref int i)
+    {
+        var start = i + 1;
+        if (start < text.Length && text[start] is '\'' or '"')
+        {
+            // A quoted name may contain anything but its quote, ']' included.
+            var quote = text[start];
+            var end = text.IndexOf(quote, start + 1);
+            if (end < 0 || end + 1 >= text.Length || text[end + 1] != ']')
+            {
+                return null;
+            }
+
+            i = end + 2;
+            return JsonPathStep.Member(text[(start + 1)..end]);
+        }
+
+        var close = text.IndexOf(']', start);
+        if (close < 0 || !int.TryParse(text[start..close], NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+        {
+            return null;
+        }
+
+        i = close + 1;
+        return JsonPathStep.At(index);
     }
 
     private static bool Invalid(string text, out string error)

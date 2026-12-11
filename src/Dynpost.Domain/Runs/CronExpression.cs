@@ -127,27 +127,8 @@ public sealed record CronExpression
                 return false;
             }
 
-            int from, to;
-            if (range == "*")
+            if (!TryRange(range, stepText is not null, min, max, names, out var from, out var to, out problem))
             {
-                (from, to) = (min, max);
-            }
-            else if (range.Split('-') is [var a, var b])
-            {
-                if (!TryValue(a, min, max, names, out from) || !TryValue(b, min, max, names, out to) || to < from)
-                {
-                    problem = $"has a range outside {min}-{max}";
-                    return false;
-                }
-            }
-            else if (TryValue(range, min, max, names, out from))
-            {
-                // "5/15" runs from 5 to the end, every 15.
-                to = stepText is null ? from : max;
-            }
-            else
-            {
-                problem = $"isn't a value between {min} and {max}";
                 return false;
             }
 
@@ -158,6 +139,40 @@ public sealed record CronExpression
         }
 
         return true;
+    }
+
+    /// <summary>The values an item's range covers: <c>*</c>, <c>a-b</c> or one value (to the end when it has a step).</summary>
+    private static bool TryRange(string range, bool stepped, int min, int max, string[]? names, out int from, out int to, out string? problem)
+    {
+        problem = null;
+        if (range == "*")
+        {
+            (from, to) = (min, max);
+            return true;
+        }
+
+        if (range.Split('-') is [var a, var b])
+        {
+            to = 0;
+            if (!TryValue(a, min, max, names, out from) || !TryValue(b, min, max, names, out to) || to < from)
+            {
+                problem = $"has a range outside {min}-{max}";
+                return false;
+            }
+
+            return true;
+        }
+
+        if (TryValue(range, min, max, names, out from))
+        {
+            // "5/15" runs from 5 to the end, every 15.
+            to = stepped ? max : from;
+            return true;
+        }
+
+        to = 0;
+        problem = $"isn't a value between {min} and {max}";
+        return false;
     }
 
     private static bool TryValue(string text, int min, int max, string[]? names, out int value)

@@ -54,9 +54,10 @@ public static class RequestPreparation
         CheckHeaders(headers, errors);
         var uri = BuildUrl(url, query, errors, reportInvalid: missing.Count == 0);
 
+        var method = request.Body.Type == BodyType.Graphql ? "POST" : request.Method.ToName();
         return errors.Count == 0 && uri is not null
             ? new PreparedRequest(new OutgoingRequest(
-                request.Body.Type == BodyType.Graphql ? "POST" : request.Method.ToName(),
+                method,
                 uri,
                 headers,
                 body) { Settings = request.Settings, Digest = digest }, [], [])
@@ -193,60 +194,64 @@ public static class RequestPreparation
         List<string> errors,
         string? workspaceRoot)
     {
-        var parts = new List<MultipartField>();
         var errorCount = errors.Count;
-        foreach (var field in fields.Where(field => field.Enabled))
-        {
-            var name = resolve(field.Name).Trim();
-            if (name.Length == 0)
-            {
-                if (field.Value.Length > 0)
-                {
-                    errors.Add("Enter a name for every form field.");
-                }
-
-                continue;
-            }
-
-            var contentType = resolve(field.ContentType).Trim();
-            if (contentType.Length > 0 && !System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(contentType, out _))
-            {
-                errors.Add($"'{contentType}' is not a valid multipart content type.");
-                continue;
-            }
-
-            if (!field.IsFile)
-            {
-                parts.Add(new MultipartField(name, resolve(field.Value), ContentType: NullIfEmpty(contentType)));
-                continue;
-            }
-
-            var path = resolve(field.Value).Trim();
-            if (path.Length == 0)
-            {
-                errors.Add($"Choose a file for the form field '{name}'.");
-                continue;
-            }
-
-            var resolved = RequestFilePaths.Resolve(path, workspaceRoot);
-            if (resolved.Error is { } error)
-            {
-                errors.Add(error);
-                continue;
-            }
-
-            var fileName = resolve(field.FileName).Trim();
-            parts.Add(new MultipartField(
-                name,
-                FilePath: resolved.FullPath,
-                ContentType: NullIfEmpty(contentType),
-                FileName: NullIfEmpty(fileName)));
-        }
-
+        var parts = fields
+            .Where(field => field.Enabled)
+            .Select(field => MultipartPart(field, resolve, errors, workspaceRoot))
+            .OfType<MultipartField>()
+            .ToList();
         return errors.Count == errorCount ? new MultipartBody(parts) : null;
     }
 
     private static string? NullIfEmpty(string value) => value.Length == 0 ? null : value;
+
+    /// <summary>A form field as a part, or null when it has no name or is invalid (reported in <paramref name="errors"/>).</summary>
+    private static MultipartField? MultipartPart(FormField field, Func<string, string> resolve, List<string> errors, string? workspaceRoot)
+    {
+        var name = resolve(field.Name).Trim();
+        if (name.Length == 0)
+        {
+            if (field.Value.Length > 0)
+            {
+                errors.Add("Enter a name for every form field.");
+            }
+
+            return null;
+        }
+
+        var contentType = resolve(field.ContentType).Trim();
+        if (contentType.Length > 0 && !System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(contentType, out _))
+        {
+            errors.Add($"'{contentType}' is not a valid multipart content type.");
+            return null;
+        }
+
+        if (!field.IsFile)
+        {
+            return new MultipartField(name, resolve(field.Value), ContentType: NullIfEmpty(contentType));
+        }
+
+        var path = resolve(field.Value).Trim();
+        if (path.Length == 0)
+        {
+            errors.Add($"Choose a file for the form field '{name}'.");
+            return null;
+        }
+
+        var resolved = RequestFilePaths.Resolve(path, workspaceRoot);
+        if (resolved.Error is { } error)
+        {
+            errors.Add(error);
+            return null;
+        }
+
+        var fileName = resolve(field.FileName).Trim();
+        return new MultipartField(
+            name,
+            FilePath: resolved.FullPath,
+            ContentType: NullIfEmpty(contentType),
+            FileName: NullIfEmpty(fileName));
+    }
 
     private static string? ResolveFilePath(string path, string? workspaceRoot, List<string> errors)
     {

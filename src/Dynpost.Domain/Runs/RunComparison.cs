@@ -55,12 +55,25 @@ public static class RunComparison
     public static MetricDelta Compare(double baseline, double current, MetricDirection direction, MetricTolerance tolerance)
     {
         var change = current - baseline;
-        double? percent = baseline == 0 ? (change == 0 ? 0 : null) : 100.0 * change / baseline;
+        var percent = Percent(baseline, change);
         var significant = Math.Abs(change) > tolerance.Absolute
             && (tolerance.Relative <= 0 || percent is not { } p || Math.Abs(p) >= 100.0 * tolerance.Relative);
-        var verdict = !significant || direction == MetricDirection.Neutral
-            ? DeltaVerdict.Same
-            : (change < 0) == (direction == MetricDirection.LowerIsBetter) ? DeltaVerdict.Better : DeltaVerdict.Worse;
+        var verdict = !significant || direction == MetricDirection.Neutral ? DeltaVerdict.Same : Verdict(change, direction);
         return new MetricDelta(baseline, current, change, percent, verdict);
     }
+
+    /// <summary>The change in percent of the baseline: 0 for no change from 0, unknown for any other change from 0.</summary>
+    private static double? Percent(double baseline, double change)
+    {
+        if (baseline != 0)
+        {
+            return 100.0 * change / baseline;
+        }
+
+        return change == 0 ? 0 : null;
+    }
+
+    /// <summary>Whether a significant change is for the better.</summary>
+    private static DeltaVerdict Verdict(double change, MetricDirection direction) =>
+        (change < 0) == (direction == MetricDirection.LowerIsBetter) ? DeltaVerdict.Better : DeltaVerdict.Worse;
 }
