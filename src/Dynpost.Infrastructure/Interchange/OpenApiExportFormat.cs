@@ -19,6 +19,80 @@ internal static partial class OpenApiExportFormat
     /// <summary>Header parameters OpenAPI describes another way (and ignores as parameters).</summary>
     private static readonly HashSet<string> SkippedHeaders = new(StringComparer.OrdinalIgnoreCase) { "Accept", "Content-Type", "Authorization" };
 
+    /// <summary>
+    /// The server most requests use, which is the document's; the others are set per operation.
+    /// </summary>
+    private static string? SetServers(List<(JsonObject Operation, string Server)> operationServers, List<string> serverKeys, RequestCollection collection)
+    {
+        var main = operationServers.GroupBy(o => o.Server).OrderByDescending(g => g.Count()).ThenBy(g => serverKeys.IndexOf(g.Key)).FirstOrDefault()?.Key;
+        foreach (var (operation, server) in operationServers.Where(o => o.Server != main))
+        {
+            var responses = operation["responses"];
+            operation.Remove("responses");
+            operation["servers"] = new JsonArray(Server(server, collection));
+            operation["responses"] = responses;
+        }
+
+        return main;
+    }
+
+    /// <summary>The operation that describes a request.</summary>
+    private static JsonObject Operation(
+        HttpRequestDefinition request,
+        IReadOnlyList<string> folders,
+        string path,
+        HashSet<string> operationIds,
+        SortedSet<string> tags,
+        SortedDictionary<string, JsonObject> schemes,
+        List<string> warnings)
+    {
+        var operation = new JsonObject
+        {
+            ["operationId"] = UniqueId(Slug.From(request.Name, "request"), operationIds),
+            ["summary"] = request.Name,
+        };
+        if (request.Description.Length > 0)
+        {
+            operation["description"] = request.Description;
+        }
+
+        if (folders.Count > 0)
+        {
+            var tag = string.Join(" / ", folders);
+            tags.Add(tag);
+            operation["tags"] = new JsonArray(tag);
+        }
+
+        var parameters = Parameters(request, path);
+        if (parameters.Count > 0)
+        {
+            operation["parameters"] = parameters;
+        }
+
+        if (RequestBody(request, warnings) is { } body)
+        {
+            operation["requestBody"] = body;
+        }
+
+        operation["responses"] = new JsonObject { ["default"] = new JsonObject { ["description"] = "Response" } };
+        switch (Security(request.Auth, schemes))
+        {
+            case { } name:
+                operation["security"] = new JsonArray(new JsonObject { [name] = new JsonArray() });
+                break;
+            case null when request.Auth is NoAuth or InheritAuth:
+                operation["security"] = new JsonArray();
+                break;
+        }
+
+        if (request.Settings is { IsEmpty: false })
+        {
+            warnings.Add($"'{request.Name}' has request settings (timeout, redirects, TLS); OpenAPI has no place for them.");
+        }
+
+        return operation;
+    }
+
     public static ExportOutput Export(RequestCollection collection)
     {
         var warnings = new List<string>();
@@ -51,51 +125,8 @@ internal static partial class OpenApiExportFormat
                 continue;
             }
 
-            var operation = new JsonObject
-            {
-                ["operationId"] = UniqueId(Slug.From(request.Name, "request"), operationIds),
-                ["summary"] = request.Name,
-            };
-            if (request.Description.Length > 0)
-            {
-                operation["description"] = request.Description;
-            }
-
-            if (folders.Count > 0)
-            {
-                var tag = string.Join(" / ", folders);
-                tags.Add(tag);
-                operation["tags"] = new JsonArray(tag);
-            }
-
+            var operation = Operation(request, folders, path, operationIds, tags, schemes, warnings);
             operationServers.Add((operation, server));
-            var parameters = Parameters(request, path);
-            if (parameters.Count > 0)
-            {
-                operation["parameters"] = parameters;
-            }
-
-            if (RequestBody(request, warnings) is { } body)
-            {
-                operation["requestBody"] = body;
-            }
-
-            operation["responses"] = new JsonObject { ["default"] = new JsonObject { ["description"] = "Response" } };
-            switch (Security(request.Auth, schemes))
-            {
-                case { } name:
-                    operation["security"] = new JsonArray(new JsonObject { [name] = new JsonArray() });
-                    break;
-                case null when request.Auth is NoAuth or InheritAuth:
-                    operation["security"] = new JsonArray();
-                    break;
-            }
-
-            if (request.Settings is { IsEmpty: false })
-            {
-                warnings.Add($"'{request.Name}' has request settings (timeout, redirects, TLS); OpenAPI has no place for them.");
-            }
-
             item[method] = operation;
         }
 
@@ -104,16 +135,7 @@ internal static partial class OpenApiExportFormat
             ["openapi"] = "3.0.3",
             ["info"] = new JsonObject { ["title"] = collection.Root.Name, ["version"] = "1.0.0" },
         };
-        // The server most requests use is the document's; the others are set per operation.
-        var main = operationServers.GroupBy(o => o.Server).OrderByDescending(g => g.Count()).ThenBy(g => serverKeys.IndexOf(g.Key)).FirstOrDefault()?.Key;
-        foreach (var (operation, server) in operationServers.Where(o => o.Server != main))
-        {
-            var responses = operation["responses"];
-            operation.Remove("responses");
-            operation["servers"] = new JsonArray(Server(server, collection));
-            operation["responses"] = responses;
-        }
-
+        var main = SetServers(operationServers, serverKeys, collection);
         var servers = main is null ? new JsonArray() : Servers(main, collection);
         if (servers.Count > 0)
         {

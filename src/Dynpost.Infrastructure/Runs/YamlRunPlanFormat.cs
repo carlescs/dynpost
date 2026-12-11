@@ -96,6 +96,45 @@ public sealed partial class YamlRunPlanFormat : IRunPlanFormat
     {
         var writer = new YamlWriter();
         writer.Scalar("name", plan.Name);
+        WriteRequests(writer, plan);
+        WriteEnvironments(writer, plan);
+        writer.Mapping("load", load => WriteLoad(load, plan.Load));
+        if (plan.Data is { } data)
+        {
+            writer.Mapping("data", d =>
+            {
+                d.Scalar("file", data.File.Value);
+                WriteSelection(d, data.Mode, data.OnEof);
+            });
+        }
+
+        if (plan.BodySources.Count > 0)
+        {
+            writer.Mapping("bodies", bodies =>
+            {
+                foreach (var (path, source) in plan.BodySources)
+                {
+                    bodies.Mapping(path, b => WriteBodySource(b, source));
+                }
+            });
+        }
+
+        if (plan.SaveResponses)
+        {
+            writer.Boolean("saveResponses", true);
+        }
+
+        WriteAssertions(writer, plan);
+        if (!plan.Thresholds.IsEmpty)
+        {
+            writer.Mapping("thresholds", th => WriteThresholds(th, plan.Thresholds));
+        }
+
+        return writer.ToString();
+    }
+
+    private static void WriteRequests(YamlWriter writer, RunPlan plan)
+    {
         writer.Sequence("requests", plan.Requests.Select(r => r.Value));
         if (plan.DisabledRequests.Count > 0)
         {
@@ -111,7 +150,10 @@ public sealed partial class YamlRunPlanFormat : IRunPlanFormat
         {
             writer.Mapping("weights", w => WriteNumbers(w, plan.RequestWeights));
         }
+    }
 
+    private static void WriteEnvironments(YamlWriter writer, RunPlan plan)
+    {
         if (plan.EnvironmentList.Count > 0)
         {
             writer.Sequence("environments", plan.EnvironmentList.Select(e => e.Value));
@@ -131,136 +173,116 @@ public sealed partial class YamlRunPlanFormat : IRunPlanFormat
         {
             writer.Mapping("environmentWeights", w => WriteNumbers(w, plan.EnvironmentWeightsByPath));
         }
+    }
 
-        writer.Mapping("load", load =>
+    private static void WriteLoad(YamlWriter load, RunLoad plan)
+    {
+        load.Plain("threads", plan.Threads.ToString(CultureInfo.InvariantCulture));
+        if (plan.Iterations is { } iterations)
         {
-            load.Plain("threads", plan.Load.Threads.ToString(CultureInfo.InvariantCulture));
-            if (plan.Load.Iterations is { } iterations)
-            {
-                load.Plain("iterations", iterations.ToString(CultureInfo.InvariantCulture));
-            }
+            load.Plain("iterations", iterations.ToString(CultureInfo.InvariantCulture));
+        }
 
-            if (plan.Load.Duration is { } duration)
-            {
-                load.Plain("duration", RunText.FormatDuration(duration));
-            }
+        if (plan.Duration is { } duration)
+        {
+            load.Plain("duration", RunText.FormatDuration(duration));
+        }
 
-            if (plan.Load.RampUp > TimeSpan.Zero)
-            {
-                load.Plain("rampUp", RunText.FormatDuration(plan.Load.RampUp));
-            }
+        if (plan.RampUp > TimeSpan.Zero)
+        {
+            load.Plain("rampUp", RunText.FormatDuration(plan.RampUp));
+        }
 
-            if (plan.Load.ThinkMin == plan.Load.ThinkMax && plan.Load.ThinkMax > TimeSpan.Zero)
-            {
-                load.Plain("thinkTime", RunText.FormatDuration(plan.Load.ThinkMax));
-            }
-            else if (plan.Load.ThinkMin != plan.Load.ThinkMax)
-            {
-                load.Mapping("thinkTime", think => think
-                    .Plain("min", RunText.FormatDuration(plan.Load.ThinkMin))
-                    .Plain("max", RunText.FormatDuration(plan.Load.ThinkMax)));
-            }
+        if (plan.ThinkMin == plan.ThinkMax && plan.ThinkMax > TimeSpan.Zero)
+        {
+            load.Plain("thinkTime", RunText.FormatDuration(plan.ThinkMax));
+        }
+        else if (plan.ThinkMin != plan.ThinkMax)
+        {
+            load.Mapping("thinkTime", think => think
+                .Plain("min", RunText.FormatDuration(plan.ThinkMin))
+                .Plain("max", RunText.FormatDuration(plan.ThinkMax)));
+        }
 
-            if (plan.Load.MaxRps is { } maxRps)
+        if (plan.MaxRps is { } maxRps)
+        {
+            load.Plain("maxRps", FormatNumber(maxRps));
+        }
+    }
+
+    private static void WriteBodySource(YamlWriter writer, RunBodySource source)
+    {
+        writer.Scalar("folder", source.Folder.Value);
+        if (source.Pattern is not null)
+        {
+            writer.Scalar("pattern", source.Pattern);
+        }
+
+        WriteSelection(writer, source.Mode, source.OnEof);
+    }
+
+    private static void WriteAssertions(YamlWriter writer, RunPlan plan)
+    {
+        var assertions = plan.Assertions.Where(a => !a.Value.IsEmpty).ToList();
+        if (assertions.Count == 0)
+        {
+            return;
+        }
+
+        var requests = plan.Requests.ToList();
+        writer.Mapping("assert", assert =>
+        {
+            // The checks for every request come first, then each request's in the list's order.
+            foreach (var (key, assertion) in assertions.OrderBy(a => a.Key == RunPlan.AllRequests ? -1 : requests.FindIndex(r => r.Value == a.Key)))
             {
-                load.Plain("maxRps", FormatNumber(maxRps));
+                assert.Mapping(key, a => WriteAssertion(a, assertion));
             }
         });
+    }
 
-        if (plan.Data is { } data)
+    private static void WriteAssertion(YamlWriter writer, RunAssertion assertion)
+    {
+        if (assertion.Status.Count > 0)
         {
-            writer.Mapping("data", d =>
+            writer.Plain("status", string.Join(", ", assertion.Status));
+        }
+
+        if (assertion.MaxTime is { } maxTime)
+        {
+            writer.Plain("maxTime", RunText.FormatDuration(maxTime));
+        }
+
+        if (assertion.BodyContains is not null)
+        {
+            writer.Scalar("bodyContains", assertion.BodyContains);
+        }
+
+        if (assertion.BodyNotContains is not null)
+        {
+            writer.Scalar("bodyNotContains", assertion.BodyNotContains);
+        }
+    }
+
+    private static void WriteThresholds(YamlWriter writer, RunThresholds thresholds)
+    {
+        var t = thresholds;
+        foreach (var (key, value) in new[] { ("p50", t.P50), ("p90", t.P90), ("p95", t.P95), ("p99", t.P99), ("average", t.Average) })
+        {
+            if (value is { } duration)
             {
-                d.Scalar("file", data.File.Value);
-                WriteSelection(d, data.Mode, data.OnEof);
-            });
+                writer.Plain(key, RunText.FormatDuration(duration));
+            }
         }
 
-        if (plan.BodySources.Count > 0)
+        if (t.ErrorRatePercent is { } errorRate)
         {
-            writer.Mapping("bodies", bodies =>
-            {
-                foreach (var (path, source) in plan.BodySources)
-                {
-                    bodies.Mapping(path, b =>
-                    {
-                        b.Scalar("folder", source.Folder.Value);
-                        if (source.Pattern is not null)
-                        {
-                            b.Scalar("pattern", source.Pattern);
-                        }
-
-                        WriteSelection(b, source.Mode, source.OnEof);
-                    });
-                }
-            });
+            writer.Plain("errorRate", FormatNumber(errorRate) + "%");
         }
 
-        if (plan.SaveResponses)
+        if (t.MinThroughput is { } throughput)
         {
-            writer.Boolean("saveResponses", true);
+            writer.Plain("throughput", FormatNumber(throughput));
         }
-
-        var assertions = plan.Assertions.Where(a => !a.Value.IsEmpty).ToList();
-        if (assertions.Count > 0)
-        {
-            writer.Mapping("assert", assert =>
-            {
-                // The checks for every request come first, then each request's in the list's order.
-                foreach (var (key, assertion) in assertions.OrderBy(a => a.Key == RunPlan.AllRequests ? -1 : plan.Requests.ToList().FindIndex(r => r.Value == a.Key)))
-                {
-                    assert.Mapping(key, a =>
-                    {
-                        if (assertion.Status.Count > 0)
-                        {
-                            a.Plain("status", string.Join(", ", assertion.Status));
-                        }
-
-                        if (assertion.MaxTime is { } maxTime)
-                        {
-                            a.Plain("maxTime", RunText.FormatDuration(maxTime));
-                        }
-
-                        if (assertion.BodyContains is not null)
-                        {
-                            a.Scalar("bodyContains", assertion.BodyContains);
-                        }
-
-                        if (assertion.BodyNotContains is not null)
-                        {
-                            a.Scalar("bodyNotContains", assertion.BodyNotContains);
-                        }
-                    });
-                }
-            });
-        }
-
-        if (!plan.Thresholds.IsEmpty)
-        {
-            var t = plan.Thresholds;
-            writer.Mapping("thresholds", th =>
-            {
-                foreach (var (key, value) in new[] { ("p50", t.P50), ("p90", t.P90), ("p95", t.P95), ("p99", t.P99), ("average", t.Average) })
-                {
-                    if (value is { } duration)
-                    {
-                        th.Plain(key, RunText.FormatDuration(duration));
-                    }
-                }
-
-                if (t.ErrorRatePercent is { } errorRate)
-                {
-                    th.Plain("errorRate", FormatNumber(errorRate) + "%");
-                }
-
-                if (t.MinThroughput is { } throughput)
-                {
-                    th.Plain("throughput", FormatNumber(throughput));
-                }
-            });
-        }
-
-        return writer.ToString();
     }
 
     private static void WriteNumbers(YamlWriter writer, IReadOnlyDictionary<string, double> values)
@@ -500,7 +522,7 @@ public sealed partial class YamlRunPlanFormat : IRunPlanFormat
         foreach (var (keyNode, valueNode) in assert.Children)
         {
             var key = YamlNodes.ScalarText(keyNode, "assert");
-            var path = key == RunPlan.AllRequests ? key : WorkspacePath.TryParse(key, out var parsed) ? parsed.Value : key;
+            var path = key != RunPlan.AllRequests && WorkspacePath.TryParse(key, out var parsed) ? parsed.Value : key;
             var where = $"assert.{key}";
             if (valueNode is not YamlMappingNode map)
             {
@@ -568,18 +590,27 @@ public sealed partial class YamlRunPlanFormat : IRunPlanFormat
             ? value
             : throw new WorkspaceFileFormatException($"'{where}' must be a duration such as 500ms, 10s, 2m or 1h.");
 
-    private static int? Integer(YamlMappingNode map, string key, string where) =>
-        YamlNodes.OptionalString(map, key) is { } text
-            ? int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value)
-                ? value
-                : throw new WorkspaceFileFormatException($"'{where}' must be a whole number.")
-            : null;
+    private static int? Integer(YamlMappingNode map, string key, string where)
+    {
+        if (YamlNodes.OptionalString(map, key) is not { } text)
+        {
+            return null;
+        }
 
-    private static double? Number(YamlMappingNode map, string key, string where) =>
-        YamlNodes.OptionalString(map, key) is { } text
-            ? double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var value)
-                && double.IsFinite(value)
-                ? value
-                : throw new WorkspaceFileFormatException($"'{where}' must be a number.")
-            : null;
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : throw new WorkspaceFileFormatException($"'{where}' must be a whole number.");
+    }
+
+    private static double? Number(YamlMappingNode map, string key, string where)
+    {
+        if (YamlNodes.OptionalString(map, key) is not { } text)
+        {
+            return null;
+        }
+
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value)
+            ? value
+            : throw new WorkspaceFileFormatException($"'{where}' must be a number.");
+    }
 }

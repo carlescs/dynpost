@@ -27,15 +27,15 @@ describe('GitBranches', () => {
     busy: ReturnType<typeof signal<string | null>>;
     error: ReturnType<typeof signal<BridgeErrorShape | null>>;
     failedOperation: ReturnType<typeof signal<string | null>>;
-    switchBranch: any;
-    stashAndSwitch: any;
-    checkoutRemoteBranch: any;
-    deleteBranch: any;
-    deleteRemoteBranch: any;
-    mergeBranch: any;
-    createBranch: any;
-    dismissError: any;
-    loadBranches: any;
+    switchBranch: Mock;
+    stashAndSwitch: Mock;
+    checkoutRemoteBranch: Mock;
+    deleteBranch: Mock;
+    deleteRemoteBranch: Mock;
+    mergeBranch: Mock;
+    createBranch: Mock;
+    dismissError: Mock;
+    loadBranches: Mock;
   };
 
   async function render() {

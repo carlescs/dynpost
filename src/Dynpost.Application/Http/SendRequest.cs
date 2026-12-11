@@ -57,6 +57,105 @@ public sealed class SendRequest(
         string? folder = null,
         CancellationToken cancellationToken = default)
     {
+        // The workspace can change while the request is in flight; cookies belong to the one it was sent from.
+        var root = current.Root;
+        var ready = await PrepareAsync(request, root, path, folder, cancellationToken);
+        if (!ready.IsSuccess)
+        {
+            return ready.Error!;
+        }
+
+        var sentAt = time.GetUtcNow();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (!inFlight.TryStart(id, cancellation))
+        {
+            return HttpErrors.AlreadySending(id);
+        }
+
+        try
+        {
+            return await SendAsync(id, ready.Value, path, sentAt, cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            return HttpErrors.Cancelled();
+        }
+        finally
+        {
+            inFlight.Finish(id);
+        }
+    }
+
+    /// <summary>A request ready to send, with what sending it and recording its response need.</summary>
+    /// <param name="OAuth">The OAuth 2.0 settings to obtain a token with; <c>null</c> without OAuth 2.0.</param>
+    /// <param name="JarId">The environment whose cookie jar the request uses; <c>null</c> for none.</param>
+    private sealed record Ready(
+        HttpRequestDefinition Definition,
+        ActiveVariables Variables,
+        IReadOnlyDictionary<string, string> Values,
+        OutgoingRequest Outgoing,
+        OAuth2Settings? OAuth,
+        string? Root,
+        string? JarId);
+
+    /// <summary>Resolves the request's variables and checks it can be sent, before it is sent.</summary>
+    private async Task<Result<Ready>> PrepareAsync(
+        RequestDto request,
+        string? root,
+        string? path,
+        string? folder,
+        CancellationToken cancellationToken)
+    {
+        var resolved = await ResolveAsync(request, root, path, folder, cancellationToken);
+        if (!resolved.IsSuccess)
+        {
+            return resolved.Error!;
+        }
+
+        var (definition, variables) = resolved.Value;
+
+        // Built-in variables ({{$uuid}}, …) get one value per send, shared by both preparations.
+        var values = DynamicVariables.With(variables.Values, time.GetUtcNow(), Random.Shared);
+
+        // An OAuth 2.0 token is only worth obtaining for a request that can be sent: check it first
+        // with a stand-in token.
+        var oauth = definition.Auth as OAuth2Auth;
+        var prepared = RequestPreparation.Prepare(definition, values, oauth is null ? null : "token", root);
+        if (!prepared.IsValid)
+        {
+            return new Error(ErrorCodes.InvalidRequest, variables.Explain(prepared.Errors, prepared.MissingVariables));
+        }
+
+        OAuth2Settings? oauthSettings = null;
+        if (oauth is not null)
+        {
+            var resolution = OAuth2Flow.Resolve(oauth, values);
+            if (!resolution.IsValid)
+            {
+                return new Error(ErrorCodes.InvalidRequest, variables.Explain(resolution.Errors, resolution.MissingVariables));
+            }
+
+            oauthSettings = resolution.Settings;
+        }
+
+        var jarId = variables.CookieJar && root is not null && current.Root == root ? variables.EnvironmentId : null;
+        var outgoing = await WithLocalDataAsync(prepared.Request!, root, jarId, variables.EnvironmentId, cancellationToken);
+        if (!outgoing.IsSuccess)
+        {
+            return outgoing.Error!;
+        }
+
+        return new Ready(definition, variables, values, outgoing.Value, oauthSettings, root, jarId);
+    }
+
+    /// <summary>The request with the folders' headers and auth applied, and the variables it is sent with.</summary>
+    private async Task<Result<(HttpRequestDefinition Definition, ActiveVariables Variables)>> ResolveAsync(
+        RequestDto request,
+        string? root,
+        string? path,
+        string? folder,
+        CancellationToken cancellationToken)
+    {
         // The name doesn't matter for sending; an unnamed request can still be tried out.
         var named = string.IsNullOrWhiteSpace(request.Name) ? request with { Name = "Untitled" } : request;
         var definition = RequestMapper.ToDomain(named);
@@ -65,8 +164,6 @@ public sealed class SendRequest(
             return definition.Error!;
         }
 
-        // The workspace can change while the request is in flight; cookies belong to the one it was sent from.
-        var root = current.Root;
         var inherited = InheritedDefaults.None;
         if (root is not null && InheritsFrom(path, folder) is { } parent)
         {
@@ -91,32 +188,17 @@ public sealed class SendRequest(
             return variables.Error!;
         }
 
-        // Built-in variables ({{$uuid}}, …) get one value per send, shared by both preparations below.
-        var values = DynamicVariables.With(variables.Value.Values, time.GetUtcNow(), Random.Shared);
+        return (definition.Value, variables.Value);
+    }
 
-        // An OAuth 2.0 token is only worth obtaining for a request that can be sent: check it first
-        // with a stand-in token.
-        var oauth = definition.Value.Auth as OAuth2Auth;
-        var prepared = RequestPreparation.Prepare(definition.Value, values, oauth is null ? null : "token", root);
-        if (!prepared.IsValid)
-        {
-            return new Error(ErrorCodes.InvalidRequest, variables.Value.Explain(prepared.Errors, prepared.MissingVariables));
-        }
-
-        OAuth2Settings? oauthSettings = null;
-        if (oauth is not null)
-        {
-            var resolution = OAuth2Flow.Resolve(oauth, values);
-            if (!resolution.IsValid)
-            {
-                return new Error(ErrorCodes.InvalidRequest, variables.Value.Explain(resolution.Errors, resolution.MissingVariables));
-            }
-
-            oauthSettings = resolution.Settings;
-        }
-
-        var outgoing = prepared.Request!;
-        var jarId = variables.Value.CookieJar && root is not null && current.Root == root ? variables.Value.EnvironmentId : null;
+    /// <summary>Adds the cookies of the jar <paramref name="jarId"/> and the environment's client certificate for the host.</summary>
+    private async Task<Result<OutgoingRequest>> WithLocalDataAsync(
+        OutgoingRequest outgoing,
+        string? root,
+        string? jarId,
+        string? environmentId,
+        CancellationToken cancellationToken)
+    {
         if (jarId is not null)
         {
             var jar = await CookieJars.LoadAsync(cookieJars, root!, jarId, time.GetUtcNow(), cancellationToken);
@@ -130,7 +212,7 @@ public sealed class SendRequest(
 
         if (certificates is not null && root is not null)
         {
-            var certificate = await ClientCertificates.ForAsync(certificates, root, variables.Value.EnvironmentId, outgoing.Url, cancellationToken);
+            var certificate = await ClientCertificates.ForAsync(certificates, root, environmentId, outgoing.Url, cancellationToken);
             if (!certificate.IsSuccess)
             {
                 return certificate.Error!;
@@ -139,74 +221,63 @@ public sealed class SendRequest(
             outgoing = outgoing with { ClientCertificate = certificate.Value };
         }
 
-        var sentAt = time.GetUtcNow();
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (!inFlight.TryStart(id, cancellation))
+        return outgoing;
+    }
+
+    /// <summary>Sends a prepared request (after obtaining its OAuth 2.0 token) and records its response.</summary>
+    private async Task<Result<ResponseDto>> SendAsync(string id, Ready ready, string? path, DateTimeOffset sentAt, CancellationToken cancellationToken)
+    {
+        var (definition, variables, _, outgoing, _, root, jarId) = ready;
+        if (ready.OAuth is not null)
         {
-            return HttpErrors.AlreadySending(id);
+            // Obtained inside the in-flight window so Cancel also stops a slow token endpoint.
+            var token = await tokens.GetAsync(ready.OAuth, root, variables.EnvironmentId, cancellationToken);
+            if (!token.IsSuccess)
+            {
+                return token.Error!;
+            }
+
+            var withToken = RequestPreparation.Prepare(definition, ready.Values, token.Value.AccessToken, root).Request!;
+            outgoing = withToken with { Cookies = outgoing.Cookies, ClientCertificate = outgoing.ClientCertificate };
         }
 
-        try
+        var response = await sender.SendAsync(outgoing, cancellationToken);
+        if (!response.IsSuccess)
         {
-            if (oauthSettings is not null)
-            {
-                // Obtained inside the in-flight window so Cancel also stops a slow token endpoint.
-                var token = await tokens.GetAsync(oauthSettings, root, variables.Value.EnvironmentId, cancellation.Token);
-                if (!token.IsSuccess)
-                {
-                    return token.Error!;
-                }
-
-                var withToken = RequestPreparation.Prepare(definition.Value, values, token.Value.AccessToken, root).Request!;
-                outgoing = withToken with { Cookies = outgoing.Cookies, ClientCertificate = outgoing.ClientCertificate };
-            }
-
-            var response = await sender.SendAsync(outgoing, cancellation.Token);
-            if (!response.IsSuccess)
-            {
-                return response.Error!;
-            }
-
-            if (jarId is not null && response.Value.Cookies is { } cookies)
-            {
-                // The response is worth showing even if the jar can't be written.
-                await CookieJars.ReplaceAsync(cookieJars, root!, jarId, CookieJars.Sorted(cookies, time.GetUtcNow()), CancellationToken.None);
-            }
-
-            var masking = Masking.For(definition.Value.Auth, variables.Value);
-            var dto = ToDto(response.Value, outgoing.Url, masking, time.GetUtcNow());
-            if (definition.Value.Captures.Count > 0)
-            {
-                dto = dto with
-                {
-                    Captures = await CaptureAsync(definition.Value.Captures, response.Value, dto, root, variables.Value.EnvironmentId),
-                };
-            }
-
-            bodies.Add(id, new StoredBody(response.Value.Body, dto.FileName));
-            if (root is not null && current.Root == root)
-            {
-                var historyId = await history.RecordAsync(
-                    root,
-                    path,
-                    outgoing.Method,
-                    dto.Sent?.Url ?? masking.Url(outgoing.Url),
-                    dto,
-                    variables.Value.SecretValues ?? [],
-                    sentAt);
-                dto = dto with { HistoryId = historyId };
-            }
-
-            return dto;
+            return response.Error!;
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+
+        if (jarId is not null && response.Value.Cookies is { } cookies)
         {
-            return HttpErrors.Cancelled();
+            // The response is worth showing even if the jar can't be written.
+            await CookieJars.ReplaceAsync(cookieJars, root!, jarId, CookieJars.Sorted(cookies, time.GetUtcNow()), CancellationToken.None);
         }
-        finally
+
+        var masking = Masking.For(definition.Auth, variables);
+        var dto = ToDto(response.Value, outgoing.Url, masking, time.GetUtcNow());
+        if (definition.Captures.Count > 0)
         {
-            inFlight.Finish(id);
+            dto = dto with
+            {
+                Captures = await CaptureAsync(definition.Captures, response.Value, dto, root, variables.EnvironmentId),
+            };
         }
+
+        bodies.Add(id, new StoredBody(response.Value.Body, dto.FileName));
+        if (root is not null && current.Root == root)
+        {
+            var historyId = await history.RecordAsync(
+                root,
+                path,
+                outgoing.Method,
+                dto.Sent?.Url ?? masking.Url(outgoing.Url),
+                dto,
+                variables.SecretValues ?? [],
+                sentAt);
+            dto = dto with { HistoryId = historyId };
+        }
+
+        return dto;
     }
 
     /// <summary>The folder a request inherits headers and auth from: its file's, or the one it will be saved in.</summary>
@@ -249,38 +320,41 @@ public sealed class SendRequest(
             return results;
         }
 
-        string? failure = null;
-        if (environmentId is null)
-        {
-            failure = "Not stored: no environment is selected. Captured values are kept per environment.";
-        }
-        else if (root is null || current.Root != root)
-        {
-            failure = "Not stored: the workspace was closed while the request was being sent.";
-        }
-        else
-        {
-            var stored = await CapturedValues.UpdateAsync(
-                captures,
-                root,
-                environmentId,
-                values =>
-                {
-                    var updated = new Dictionary<string, string>(values, StringComparer.Ordinal);
-                    foreach (var result in captured)
-                    {
-                        updated[result.Variable] = result.Value!;
-                    }
-
-                    return updated;
-                },
-                CancellationToken.None);
-            failure = stored.IsSuccess ? null : $"Not stored: {stored.Error!.Message}";
-        }
-
+        var failure = await StoreCapturesAsync(captured, root, environmentId);
         return failure is null
             ? results
             : results.Select(result => result.Value is null ? result : result with { Value = null, Error = failure }).ToList();
+    }
+
+    /// <summary>Stores the captured values for the environment; returns why they weren't stored, or null.</summary>
+    private async Task<string?> StoreCapturesAsync(IReadOnlyList<CaptureResultDto> captured, string? root, string? environmentId)
+    {
+        if (environmentId is null)
+        {
+            return "Not stored: no environment is selected. Captured values are kept per environment.";
+        }
+
+        if (root is null || current.Root != root)
+        {
+            return "Not stored: the workspace was closed while the request was being sent.";
+        }
+
+        var stored = await CapturedValues.UpdateAsync(
+            captures,
+            root,
+            environmentId,
+            values =>
+            {
+                var updated = new Dictionary<string, string>(values, StringComparer.Ordinal);
+                foreach (var result in captured)
+                {
+                    updated[result.Variable] = result.Value!;
+                }
+
+                return updated;
+            },
+            CancellationToken.None);
+        return stored.IsSuccess ? null : $"Not stored: {stored.Error!.Message}";
     }
 
     private static ResponseDto ToDto(HttpResponseData response, Uri requestUrl, Masking masking, DateTimeOffset now)

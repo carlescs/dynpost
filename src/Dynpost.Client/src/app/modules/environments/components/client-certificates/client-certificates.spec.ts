@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { Bridge } from '../../../../services/bridge';
+import { BridgeMessages } from '../../../../models/messages';
 import { WorkspaceStore } from '../../../../services/workspace-store';
 import { ClientCertificates } from './client-certificates';
 
@@ -35,10 +36,13 @@ describe('ClientCertificates', () => {
   });
 
   it('saves the rows, keeping a stored passphrase that was not retyped', async () => {
-    const send = vi.fn(async (type: string, payload?: any) =>
+    const send = vi.fn(async (type: string, payload?: unknown) =>
       type === 'certificate.list'
         ? [{ host: 'api.test', certificate: 'certs/a.pfx', hasPassphrase: true }]
-        : payload.certificates.map((c: any) => ({ ...c, hasPassphrase: true })),
+        : (payload as BridgeMessages['certificate.save']['payload']).certificates.map((c) => ({
+            ...c,
+            hasPassphrase: true,
+          })),
     );
     const { element, fixture } = await render(send);
 

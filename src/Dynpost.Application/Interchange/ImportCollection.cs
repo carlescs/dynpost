@@ -80,37 +80,75 @@ public sealed class ImportCollection(
 
         var warnings = parsed.Value.Warnings.ToList();
         var counts = new Counts();
-        string? folderPath = null;
-        if (!collection.Root.IsEmpty)
+        var folderPath = await WriteRootAsync(root.Value, parent, collection.Root, warnings, counts, cancellationToken);
+        if (!folderPath.IsSuccess)
         {
-            var target = FreeFolder(root.Value, parent, collection.Root.Name);
-            if (target is null)
-            {
-                return new Error(ErrorCodes.Io, $"Could not find a free folder name for '{collection.Root.Name}'.");
-            }
-
-            var created = await WriteFolderAsync(root.Value, target, collection.Root, warnings, counts, cancellationToken);
-            if (!created.IsSuccess)
-            {
-                return created.Error!;
-            }
-
-            folderPath = target.Value;
+            return folderPath.Error!;
         }
 
+        var ids = await WriteEnvironmentsAsync(root.Value, collection.Environments, stored.Value, warnings, cancellationToken);
+        if (!ids.IsSuccess)
+        {
+            return ids.Error!;
+        }
+
+        var planPaths = await WritePlansAsync(root.Value, request.Source, collection, counts.Paths, warnings, cancellationToken);
+        if (!planPaths.IsSuccess)
+        {
+            return planPaths.Error!;
+        }
+
+        return new ImportResultDto(parsed.Value.Format, folderPath.Value, counts.Requests, counts.Folders, ids.Value, warnings)
+        {
+            Plans = planPaths.Value,
+        };
+    }
+
+    /// <summary>Writes the collection's folder into <paramref name="parent"/>; returns its path, or null when it is empty.</summary>
+    private async Task<Result<string?>> WriteRootAsync(
+        string root,
+        WorkspacePath parent,
+        CollectionFolder folder,
+        List<string> warnings,
+        Counts counts,
+        CancellationToken cancellationToken)
+    {
+        if (folder.IsEmpty)
+        {
+            return Result<string?>.Success(null);
+        }
+
+        var target = FreeFolder(root, parent, folder.Name);
+        if (target is null)
+        {
+            return new Error(ErrorCodes.Io, $"Could not find a free folder name for '{folder.Name}'.");
+        }
+
+        var created = await WriteFolderAsync(root, target, folder, warnings, counts, cancellationToken);
+        return created.IsSuccess ? target.Value : created.Error!;
+    }
+
+    /// <summary>Writes the imported environments and stores their secret values; returns their ids.</summary>
+    private async Task<Result<List<string>>> WriteEnvironmentsAsync(
+        string root,
+        IReadOnlyList<EnvironmentDefinition> imports,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> stored,
+        List<string> warnings,
+        CancellationToken cancellationToken)
+    {
         var ids = new List<string>();
-        var secretValues = new Dictionary<string, IReadOnlyDictionary<string, string>>(stored.Value, StringComparer.Ordinal);
-        foreach (var imported in collection.Environments)
+        var secretValues = new Dictionary<string, IReadOnlyDictionary<string, string>>(stored, StringComparer.Ordinal);
+        foreach (var imported in imports)
         {
             var environment = ImportSanitizer.Environment(imported, warnings);
-            var id = EnvironmentFiles.FreeId(environments, root.Value, environment.Name, current: null);
+            var id = EnvironmentFiles.FreeId(environments, root, environment.Name, current: null);
             if (id is null)
             {
                 warnings.Add($"Skipped the environment '{environment.Name}': no free file name was found.");
                 continue;
             }
 
-            var written = await environments.WriteAsync(root.Value, id, environment, cancellationToken);
+            var written = await environments.WriteAsync(root, id, environment, cancellationToken);
             if (!written.IsSuccess)
             {
                 return written.Error!;
@@ -124,25 +162,16 @@ public sealed class ImportCollection(
             }
         }
 
-        if (secretValues.Count != stored.Value.Count)
+        if (secretValues.Count != stored.Count)
         {
-            var saved = await secrets.SaveAsync(root.Value, secretValues, cancellationToken);
+            var saved = await secrets.SaveAsync(root, secretValues, cancellationToken);
             if (!saved.IsSuccess)
             {
                 return saved.Error!;
             }
         }
 
-        var planPaths = await WritePlansAsync(root.Value, request.Source, collection, counts.Paths, warnings, cancellationToken);
-        if (!planPaths.IsSuccess)
-        {
-            return planPaths.Error!;
-        }
-
-        return new ImportResultDto(parsed.Value.Format, folderPath, counts.Requests, counts.Folders, ids, warnings)
-        {
-            Plans = planPaths.Value,
-        };
+        return ids;
     }
 
     private async Task<Result<Unit>> WriteFolderAsync(
@@ -169,10 +198,43 @@ public sealed class ImportCollection(
             }
         }
 
-        foreach (var imported in folder.Requests)
+        var requests = await WriteRequestsAsync(root, path, folder.Requests, warnings, counts, cancellationToken);
+        if (!requests.IsSuccess)
         {
-            var request = ImportSanitizer.Request(imported, warnings);
-            if (request is null)
+            return requests;
+        }
+
+        foreach (var child in folder.Folders)
+        {
+            var childPath = FreeFolder(root, path, child.Name);
+            if (childPath is null)
+            {
+                warnings.Add($"Skipped the folder '{child.Name}': no free folder name was found.");
+                continue;
+            }
+
+            var written = await WriteFolderAsync(root, childPath, child, warnings, counts, cancellationToken);
+            if (!written.IsSuccess)
+            {
+                return written;
+            }
+        }
+
+        return Unit.Value;
+    }
+
+    /// <summary>Writes a folder's requests into <paramref name="path"/>, recording where each one went.</summary>
+    private async Task<Result<Unit>> WriteRequestsAsync(
+        string root,
+        WorkspacePath path,
+        IReadOnlyList<HttpRequestDefinition> imports,
+        List<string> warnings,
+        Counts counts,
+        CancellationToken cancellationToken)
+    {
+        foreach (var imported in imports)
+        {
+            if (ImportSanitizer.Request(imported, warnings) is not { } request)
             {
                 continue;
             }
@@ -192,22 +254,6 @@ public sealed class ImportCollection(
 
             counts.Requests++;
             counts.Paths[imported] = file;
-        }
-
-        foreach (var child in folder.Folders)
-        {
-            var childPath = FreeFolder(root, path, child.Name);
-            if (childPath is null)
-            {
-                warnings.Add($"Skipped the folder '{child.Name}': no free folder name was found.");
-                continue;
-            }
-
-            var written = await WriteFolderAsync(root, childPath, child, warnings, counts, cancellationToken);
-            if (!written.IsSuccess)
-            {
-                return written;
-            }
         }
 
         return Unit.Value;
@@ -256,45 +302,8 @@ public sealed class ImportCollection(
         foreach (var imported in collection.Plans)
         {
             var name = ImportSanitizer.PlanName(imported.Name);
-            var requests = imported.Requests.Where(r => paths.ContainsKey(r.Request)).ToList();
-            if (requests.Count == 0)
+            if (await PlanAsync(imported, name, paths, copies, warnings, cancellationToken) is not { } plan)
             {
-                warnings.Add($"Skipped the run plan '{name}': none of its requests was imported.");
-                continue;
-            }
-
-            if (requests.Count < imported.Requests.Count)
-            {
-                warnings.Add($"The run plan '{name}' leaves out {imported.Requests.Count - requests.Count} request(s) that were not imported.");
-            }
-
-            var assertions = new Dictionary<string, RunAssertion>(StringComparer.Ordinal);
-            if (imported.Assertions is { IsEmpty: false } all)
-            {
-                assertions[RunPlan.AllRequests] = all;
-            }
-
-            foreach (var request in requests.Where(r => r.Assertion is { IsEmpty: false }))
-            {
-                assertions[paths[request.Request].Value] = request.Assertion!;
-            }
-
-            var data = imported.Data is null ? null : await copies.CopyAsync(imported.Data, name, warnings, cancellationToken);
-            var plan = new RunPlan(
-                name,
-                requests.Select(r => paths[r.Request]).ToList(),
-                imported.Load,
-                data,
-                assertions,
-                RunThresholds.None,
-                imported.Order,
-                requests.Where(r => r.Weight is not null).ToDictionary(r => paths[r.Request].Value, r => r.Weight!.Value, StringComparer.Ordinal),
-                requests.Where(r => !r.Enabled).Select(r => paths[r.Request].Value).ToList());
-
-            var errors = plan.Validate();
-            if (errors.Count > 0)
-            {
-                warnings.Add($"Skipped the run plan '{name}': {string.Join(" ", errors)}");
                 continue;
             }
 
@@ -322,6 +331,63 @@ public sealed class ImportCollection(
         }
 
         return written;
+    }
+
+    /// <summary>
+    /// The imported plan with the paths its requests were written to (its data copied into the
+    /// workspace); null, with a warning, when none of them was imported or it isn't valid.
+    /// </summary>
+    private static async Task<RunPlan?> PlanAsync(
+        ImportedRunPlan imported,
+        string name,
+        IReadOnlyDictionary<HttpRequestDefinition, WorkspacePath> paths,
+        DataCopies copies,
+        List<string> warnings,
+        CancellationToken cancellationToken)
+    {
+        var requests = imported.Requests.Where(r => paths.ContainsKey(r.Request)).ToList();
+        if (requests.Count == 0)
+        {
+            warnings.Add($"Skipped the run plan '{name}': none of its requests was imported.");
+            return null;
+        }
+
+        if (requests.Count < imported.Requests.Count)
+        {
+            warnings.Add($"The run plan '{name}' leaves out {imported.Requests.Count - requests.Count} request(s) that were not imported.");
+        }
+
+        var assertions = new Dictionary<string, RunAssertion>(StringComparer.Ordinal);
+        if (imported.Assertions is { IsEmpty: false } all)
+        {
+            assertions[RunPlan.AllRequests] = all;
+        }
+
+        foreach (var request in requests.Where(r => r.Assertion is { IsEmpty: false }))
+        {
+            assertions[paths[request.Request].Value] = request.Assertion!;
+        }
+
+        var data = imported.Data is null ? null : await copies.CopyAsync(imported.Data, name, warnings, cancellationToken);
+        var plan = new RunPlan(
+            name,
+            requests.Select(r => paths[r.Request]).ToList(),
+            imported.Load,
+            data,
+            assertions,
+            RunThresholds.None,
+            imported.Order,
+            requests.Where(r => r.Weight is not null).ToDictionary(r => paths[r.Request].Value, r => r.Weight!.Value, StringComparer.Ordinal),
+            requests.Where(r => !r.Enabled).Select(r => paths[r.Request].Value).ToList());
+
+        var errors = plan.Validate();
+        if (errors.Count > 0)
+        {
+            warnings.Add($"Skipped the run plan '{name}': {string.Join(" ", errors)}");
+            return null;
+        }
+
+        return plan;
     }
 
     private WorkspacePath? FreePlanPath(string root, WorkspacePath folder, string name)

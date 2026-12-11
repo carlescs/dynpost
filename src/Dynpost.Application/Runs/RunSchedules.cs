@@ -3,6 +3,7 @@ using Dynpost.Application.Common;
 using Dynpost.Application.Settings;
 using Dynpost.Application.Workspaces;
 using Dynpost.Domain.Runs;
+using Dynpost.Domain.Workspaces;
 
 namespace Dynpost.Application.Runs;
 
@@ -83,63 +84,73 @@ public static class RunSchedules
     }
 
     /// <summary>The rule a DTO describes, or why it is not a valid one.</summary>
-    public static Result<ScheduleRule> ParseRule(RunScheduleDto dto)
+    public static Result<ScheduleRule> ParseRule(RunScheduleDto dto) => dto.Kind switch
     {
-        switch (dto.Kind)
+        Interval => ParseInterval(dto),
+        Times => ParseTimes(dto),
+        Hours => ParseHours(dto),
+        Cron => CronExpression.TryParse(dto.Cron, out var expression, out var problem)
+            ? new CronRule(expression!)
+            : Invalid(problem!),
+        _ => Invalid($"'{dto.Kind}' is not a kind of schedule: use '{Interval}', '{Times}', '{Hours}' or '{Cron}'."),
+    };
+
+    /// <summary>Runs every few minutes, all the time or within a window of the day.</summary>
+    private static Result<ScheduleRule> ParseInterval(RunScheduleDto dto)
+    {
+        if (dto.EveryMinutes is not { } minutes || minutes <= 0)
         {
-            case Interval:
-            {
-                if (dto.EveryMinutes is not { } minutes || minutes <= 0)
-                {
-                    return Invalid("Say how many minutes apart the runs are.");
-                }
-
-                var every = TimeSpan.FromMinutes(minutes);
-                if (dto.From is null && dto.To is null && dto.Days is null)
-                {
-                    return new IntervalRule(every);
-                }
-
-                var from = ParseTime(dto.From ?? "00:00");
-                var to = ParseTime(dto.To ?? "23:59");
-                var days = ParseDays(dto.Days);
-                return !from.IsSuccess ? from.Error! : !to.IsSuccess ? to.Error! : !days.IsSuccess ? days.Error!
-                    : new WindowRule(every, from.Value, to.Value, days.Value);
-            }
-
-            case Times:
-            {
-                var times = new List<TimeOnly>();
-                foreach (var text in dto.Times ?? [])
-                {
-                    var time = ParseTime(text);
-                    if (!time.IsSuccess)
-                    {
-                        return time.Error!;
-                    }
-
-                    times.Add(time.Value);
-                }
-
-                var days = ParseDays(dto.Days);
-                return days.IsSuccess ? new TimesRule(times.Distinct().Order().ToList(), days.Value) : days.Error!;
-            }
-
-            case Hours:
-            {
-                var days = ParseDays(dto.Days);
-                return days.IsSuccess
-                    ? new HoursRule(dto.Minute ?? 0, (dto.Hours ?? []).Distinct().Order().ToList(), days.Value)
-                    : days.Error!;
-            }
-
-            case Cron:
-                return CronExpression.TryParse(dto.Cron, out var expression, out var problem)
-                    ? new CronRule(expression!)
-                    : Invalid(problem!);
-            default:
-                return Invalid($"'{dto.Kind}' is not a kind of schedule: use '{Interval}', '{Times}', '{Hours}' or '{Cron}'.");
+            return Invalid("Say how many minutes apart the runs are.");
         }
+
+        var every = TimeSpan.FromMinutes(minutes);
+        if (dto.From is null && dto.To is null && dto.Days is null)
+        {
+            return new IntervalRule(every);
+        }
+
+        var from = ParseTime(dto.From ?? "00:00");
+        if (!from.IsSuccess)
+        {
+            return from.Error!;
+        }
+
+        var to = ParseTime(dto.To ?? "23:59");
+        if (!to.IsSuccess)
+        {
+            return to.Error!;
+        }
+
+        var days = ParseDays(dto.Days);
+        return days.IsSuccess ? new WindowRule(every, from.Value, to.Value, days.Value) : days.Error!;
+    }
+
+    /// <summary>Runs at set times of the day.</summary>
+    private static Result<ScheduleRule> ParseTimes(RunScheduleDto dto)
+    {
+        var times = new List<TimeOnly>();
+        foreach (var text in dto.Times ?? [])
+        {
+            var time = ParseTime(text);
+            if (!time.IsSuccess)
+            {
+                return time.Error!;
+            }
+
+            times.Add(time.Value);
+        }
+
+        var days = ParseDays(dto.Days);
+        return days.IsSuccess ? new TimesRule(times.Distinct().Order().ToList(), days.Value) : days.Error!;
+    }
+
+    /// <summary>Runs at a minute of chosen hours.</summary>
+    private static Result<ScheduleRule> ParseHours(RunScheduleDto dto)
+    {
+        var days = ParseDays(dto.Days);
+        return days.IsSuccess
+            ? new HoursRule(dto.Minute ?? 0, (dto.Hours ?? []).Distinct().Order().ToList(), days.Value)
+            : days.Error!;
     }
 
     /// <summary>A schedule from a DTO, starting <paramref name="since"/>, or why it is not valid.</summary>
@@ -307,24 +318,14 @@ public sealed class SetRunSchedule(
             return root.IsSuccess ? parsed.Error! : root.Error!;
         }
 
-        RunSchedule? updated = null;
         var now = time.GetUtcNow();
-        if (schedule is not null)
+        var valid = schedule is null ? Result<RunSchedule?>.Success(null) : Parse(root.Value, parsed.Value, path, schedule, now);
+        if (!valid.IsSuccess)
         {
-            if (!plans.Exists(root.Value, parsed.Value))
-            {
-                return new Error(ErrorCodes.NotFound, $"The run plan '{path}' does not exist.");
-            }
-
-            var valid = RunSchedules.Parse(schedule, now);
-            if (!valid.IsSuccess)
-            {
-                return valid.Error!;
-            }
-
-            updated = valid.Value;
+            return valid.Error!;
         }
 
+        var updated = valid.Value;
         var read = await schedules.ReadAsync(root.Value, cancellationToken);
         if (!read.IsSuccess)
         {
@@ -332,16 +333,13 @@ public sealed class SetRunSchedule(
         }
 
         var all = new Dictionary<string, RunSchedule>(read.Value, StringComparer.Ordinal);
-        if (updated is null)
-        {
-            if (!all.Remove(parsed.Value.Value))
-            {
-                return (RunScheduleDto?)null;
-            }
-        }
-        else
+        if (updated is not null)
         {
             all[parsed.Value.Value] = updated;
+        }
+        else if (!all.Remove(parsed.Value.Value))
+        {
+            return (RunScheduleDto?)null;
         }
 
         var written = await schedules.WriteAsync(root.Value, all, cancellationToken);
@@ -352,6 +350,18 @@ public sealed class SetRunSchedule(
 
         await ScheduledWorkspaces.RememberAsync(settings, root.Value, all.Count > 0, cancellationToken);
         return updated is null ? null : RunSchedules.ToDto(updated, now, time.LocalTimeZone);
+    }
+
+    /// <summary>The schedule for <paramref name="plan"/>, which must exist.</summary>
+    private Result<RunSchedule?> Parse(string root, WorkspacePath plan, string path, RunScheduleDto schedule, DateTimeOffset now)
+    {
+        if (!plans.Exists(root, plan))
+        {
+            return new Error(ErrorCodes.NotFound, $"The run plan '{path}' does not exist.");
+        }
+
+        var valid = RunSchedules.Parse(schedule, now);
+        return valid.IsSuccess ? valid.Value : valid.Error!;
     }
 }
 

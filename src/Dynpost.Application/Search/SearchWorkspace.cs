@@ -38,10 +38,23 @@ public sealed class SearchWorkspace(IWorkspaceRepository repository, IFuzzyMatch
             return new WorkspaceSearchDto([], 0, false);
         }
 
+        var found = await FindAsync(root.Value, files.Value, query, matchCase, fuzzy, cancellationToken);
+        return Collect(found);
+    }
+
+    /// <summary>The files with matching lines; with fuzzy matching, those with the fewest typos first.</summary>
+    private async Task<List<(RequestFiles.Item File, IReadOnlyList<LineMatch> Lines, int Distance)>> FindAsync(
+        string root,
+        IReadOnlyList<RequestFiles.Item> files,
+        string query,
+        bool matchCase,
+        bool fuzzy,
+        CancellationToken cancellationToken)
+    {
         var found = new List<(RequestFiles.Item File, IReadOnlyList<LineMatch> Lines, int Distance)>();
-        foreach (var file in files.Value)
+        foreach (var file in files)
         {
-            var text = await repository.ReadTextAsync(root.Value, file.Path, cancellationToken);
+            var text = await repository.ReadTextAsync(root, file.Path, cancellationToken);
             if (!text.IsSuccess)
             {
                 // Deleted since it was listed, or unreadable: there is nothing to search in it.
@@ -55,44 +68,37 @@ public sealed class SearchWorkspace(IWorkspaceRepository repository, IFuzzyMatch
             }
         }
 
-        if (fuzzy)
-        {
-            // OrderBy is stable: files that match equally well keep the tree's order.
-            found = [.. found.OrderBy(entry => entry.Distance)];
-        }
+        // OrderBy is stable: files that match equally well keep the tree's order.
+        return fuzzy ? [.. found.OrderBy(entry => entry.Distance)] : found;
+    }
 
+    /// <summary>The results to show, up to <see cref="MaxLines"/> lines.</summary>
+    private static WorkspaceSearchDto Collect(IEnumerable<(RequestFiles.Item File, IReadOnlyList<LineMatch> Lines, int Distance)> found)
+    {
         var results = new List<SearchFileDto>();
         var lineCount = 0;
         var matchCount = 0;
-        var truncated = false;
         foreach (var (file, all, _) in found)
         {
-            var lines = all;
-            if (lineCount + lines.Count > MaxLines)
+            var lines = all.Count > MaxLines - lineCount ? [.. all.Take(MaxLines - lineCount)] : all;
+            if (lines.Count > 0)
             {
-                truncated = true;
-                if (lineCount == MaxLines)
-                {
-                    break;
-                }
-
-                lines = [.. lines.Take(MaxLines - lineCount)];
+                lineCount += lines.Count;
+                matchCount += lines.Sum(line => line.Ranges.Count);
+                results.Add(new SearchFileDto(
+                    file.Path.Value,
+                    file.Name,
+                    file.Method,
+                    [.. lines.Select(line => new SearchLineDto(line.Line, line.Text, [.. line.Ranges.Select(r => new SearchRangeDto(r.Start, r.Length))]))]));
             }
 
-            lineCount += lines.Count;
-            matchCount += lines.Sum(line => line.Ranges.Count);
-            results.Add(new SearchFileDto(
-                file.Path.Value,
-                file.Name,
-                file.Method,
-                [.. lines.Select(line => new SearchLineDto(line.Line, line.Text, [.. line.Ranges.Select(r => new SearchRangeDto(r.Start, r.Length))]))]));
-            if (truncated)
+            if (lines.Count < all.Count)
             {
-                break;
+                return new WorkspaceSearchDto(results, matchCount, true);
             }
         }
 
-        return new WorkspaceSearchDto(results, matchCount, truncated);
+        return new WorkspaceSearchDto(results, matchCount, false);
     }
 
     /// <summary>The lines with fuzzy matches, and the fewest typos any of them has.</summary>

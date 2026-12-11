@@ -374,13 +374,9 @@ internal static class McpTools
             case JsonObject obj:
                 foreach (var name in obj.Select(property => property.Key).ToList())
                 {
-                    if (obj[name] is { } child)
+                    if (Inlined(obj[name], root) is { } inlined)
                     {
-                        var inlined = InlineReferences(child, root);
-                        if (!ReferenceEquals(inlined, child))
-                        {
-                            obj[name] = inlined;
-                        }
+                        obj[name] = inlined;
                     }
                 }
 
@@ -388,13 +384,9 @@ internal static class McpTools
             case JsonArray array:
                 for (var i = 0; i < array.Count; i++)
                 {
-                    if (array[i] is { } item)
+                    if (Inlined(array[i], root) is { } inlined)
                     {
-                        var inlined = InlineReferences(item, root);
-                        if (!ReferenceEquals(inlined, item))
-                        {
-                            array[i] = inlined;
-                        }
+                        array[i] = inlined;
                     }
                 }
 
@@ -402,6 +394,18 @@ internal static class McpTools
             default:
                 return node;
         }
+    }
+
+    /// <summary>A child with its references inlined, or null when it has none to inline (it stays as it is).</summary>
+    private static JsonNode? Inlined(JsonNode? child, JsonNode root)
+    {
+        if (child is null)
+        {
+            return null;
+        }
+
+        var inlined = InlineReferences(child, root);
+        return ReferenceEquals(inlined, child) ? null : inlined;
     }
 
     private sealed class Builder(HostEvents events)

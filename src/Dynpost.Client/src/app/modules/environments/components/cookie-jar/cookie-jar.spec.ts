@@ -21,7 +21,7 @@ const theme: CookieDto = { ...session, name: 'theme', value: 'dark' };
 describe('CookieJar', () => {
   let dialogs: { confirm: Mock };
   beforeEach(() => (dialogs = { confirm: vi.fn().mockResolvedValue(true) }));
-  let store: { cookies: any; deleteCookie: any; clearCookies: any };
+  let store: { cookies: Mock; deleteCookie: Mock; clearCookies: Mock };
 
   async function render() {
     TestBed.configureTestingModule({

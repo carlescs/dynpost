@@ -37,35 +37,15 @@ internal static partial class OpenApiFormat
         }
 
         var untagged = new List<HttpRequestDefinition>();
-        foreach (var (path, item) in root.Obj("paths") ?? [])
+        foreach (var (operation, request) in Operations(context))
         {
-            if (context.Resolve(item) is not JsonObject pathItem)
+            if (operation.Arr("tags").Select(t => t.Text()).FirstOrDefault(t => !string.IsNullOrEmpty(t)) is { } tag)
             {
-                continue;
+                (tagged.TryGetValue(tag, out var list) ? list : tagged[tag] = []).Add(request);
             }
-
-            foreach (var methodName in Methods)
+            else
             {
-                if (context.Resolve(pathItem.Get(methodName)) is not JsonObject operation)
-                {
-                    continue;
-                }
-
-                if (!RequestMethods.TryParse(methodName, out var method))
-                {
-                    context.Warnings.Add($"Skipped {methodName.ToUpperInvariant()} {path}: Dynpost doesn't support the {methodName.ToUpperInvariant()} method.");
-                    continue;
-                }
-
-                var request = Operation(context, path, method, pathItem, operation);
-                if (operation.Arr("tags").Select(t => t.Text()).FirstOrDefault(t => !string.IsNullOrEmpty(t)) is { } tag)
-                {
-                    (tagged.TryGetValue(tag, out var list) ? list : tagged[tag] = []).Add(request);
-                }
-                else
-                {
-                    untagged.Add(request);
-                }
+                untagged.Add(request);
             }
         }
 
@@ -91,13 +71,47 @@ internal static partial class OpenApiFormat
         return new ParsedCollection(format, new RequestCollection(collection, environments), context.Warnings);
     }
 
-    private static HttpRequestDefinition Operation(Context context, string path, RequestMethod method, JsonObject pathItem, JsonObject operation)
+    /// <summary>The operations of every path, each with the request it becomes.</summary>
+    private static IEnumerable<(JsonObject Operation, HttpRequestDefinition Request)> Operations(Context context)
     {
-        var name = operation.Str("summary") is { Length: > 0 } summary
-            ? summary
-            : operation.Str("operationId") is { Length: > 0 } operationId ? operationId : $"{method.ToName()} {path}";
+        foreach (var (path, item) in context.Root.Obj("paths") ?? [])
+        {
+            if (context.Resolve(item) is not JsonObject pathItem)
+            {
+                continue;
+            }
 
-        // Operation parameters override path-level ones with the same name and location.
+            foreach (var methodName in Methods)
+            {
+                if (context.Resolve(pathItem.Get(methodName)) is not JsonObject operation)
+                {
+                    continue;
+                }
+
+                if (!RequestMethods.TryParse(methodName, out var method))
+                {
+                    context.Warnings.Add($"Skipped {methodName.ToUpperInvariant()} {path}: Dynpost doesn't support the {methodName.ToUpperInvariant()} method.");
+                    continue;
+                }
+
+                yield return (operation, Operation(context, path, method, pathItem, operation));
+            }
+        }
+    }
+
+    private static string OperationName(JsonObject operation, RequestMethod method, string path)
+    {
+        if (operation.Str("summary") is { Length: > 0 } summary)
+        {
+            return summary;
+        }
+
+        return operation.Str("operationId") is { Length: > 0 } operationId ? operationId : $"{method.ToName()} {path}";
+    }
+
+    /// <summary>The operation's parameters: its own override path-level ones with the same name and location.</summary>
+    private static Dictionary<(string In, string Name), JsonNode> OperationParameters(Context context, JsonObject pathItem, JsonObject operation)
+    {
         var parameters = new Dictionary<(string In, string Name), JsonNode>();
         foreach (var parameter in pathItem.Arr("parameters").Concat(operation.Arr("parameters")).Select(context.Resolve).OfType<JsonObject>())
         {
@@ -107,12 +121,15 @@ internal static partial class OpenApiFormat
             }
         }
 
-        var pathValues = parameters
-            .Where(p => p.Key.In == "path")
-            .ToDictionary(p => p.Key.Name, p => ExampleText(context, p.Value), StringComparer.Ordinal);
-        // A parameter that is a whole segment (/users/{id}) becomes a path variable (/users/:id) with
-        // its example as the value; one inside a segment (/files/{name}.json) is filled in.
-        var url = "{{" + BaseUrl + "}}" + PathParameter().Replace(path, match =>
+        return parameters;
+    }
+
+    /// <summary>
+    /// The request URL for a path: a parameter that is a whole segment (/users/{id}) becomes a
+    /// path variable (/users/:id); one inside a segment (/files/{name}.json) is filled in.
+    /// </summary>
+    private static string OperationUrl(string path, Dictionary<string, string> pathValues) =>
+        "{{" + BaseUrl + "}}" + PathParameter().Replace(path, match =>
         {
             var parameterName = match.Groups["name"].Value;
             var wholeSegment = match.Index > 0 && path[match.Index - 1] == '/'
@@ -126,6 +143,16 @@ internal static partial class OpenApiFormat
                 ? Uri.EscapeDataString(value)
                 : "{{" + parameterName + "}}";
         });
+
+    private static HttpRequestDefinition Operation(Context context, string path, RequestMethod method, JsonObject pathItem, JsonObject operation)
+    {
+        var name = OperationName(operation, method, path);
+        var parameters = OperationParameters(context, pathItem, operation);
+        var pathValues = parameters
+            .Where(p => p.Key.In == "path")
+            .ToDictionary(p => p.Key.Name, p => ExampleText(context, p.Value), StringComparer.Ordinal);
+        // Path variables take their example as the value.
+        var url = OperationUrl(path, pathValues);
         var pathParams = PathParameters.Sync(
             url,
             pathValues.Select(p => new KeyValueEntry(p.Key, p.Value)).ToList());
@@ -275,89 +302,7 @@ internal static partial class OpenApiFormat
 
         try
         {
-            var schema = context.Resolve(node);
-            if (schema is not JsonObject)
-            {
-                return null;
-            }
-
-            if ((schema.Get("example") ?? schema.Get("default")) is { } given)
-            {
-                return given.DeepClone();
-            }
-
-            if (schema.Arr("examples").FirstOrDefault() is { } first)
-            {
-                return first.DeepClone();
-            }
-
-            if (schema.Get("allOf") is JsonArray allOf)
-            {
-                var merged = new JsonObject();
-                foreach (var part in allOf.Select(p => Generate(context, p, depth + 1, visiting)).OfType<JsonObject>())
-                {
-                    foreach (var (key, value) in part)
-                    {
-                        merged[key] = value?.DeepClone();
-                    }
-                }
-
-                return merged;
-            }
-
-            if ((schema.Arr("oneOf").FirstOrDefault() ?? schema.Arr("anyOf").FirstOrDefault()) is { } option)
-            {
-                return Generate(context, option, depth + 1, visiting);
-            }
-
-            if (schema.Arr("enum").FirstOrDefault() is { } choice)
-            {
-                return choice.DeepClone();
-            }
-
-            var type = schema.Get("type") is JsonArray types
-                ? types.Select(t => t.Text()).FirstOrDefault(t => t != "null")
-                : schema.Str("type");
-            if (type is null && schema.Get("properties") is JsonObject)
-            {
-                type = "object";
-            }
-
-            switch (type)
-            {
-                case "object":
-                    var result = new JsonObject();
-                    foreach (var (key, value) in schema.Obj("properties") ?? [])
-                    {
-                        if (context.Resolve(value).Bool("readOnly"))
-                        {
-                            continue;
-                        }
-
-                        result[key] = Generate(context, value, depth + 1, visiting);
-                    }
-
-                    return result;
-                case "array":
-                    var item = Generate(context, schema.Get("items"), depth + 1, visiting);
-                    return item is null ? new JsonArray() : new JsonArray(item);
-                case "integer" or "number":
-                    return JsonValue.Create(0);
-                case "boolean":
-                    return JsonValue.Create(false);
-                case "string":
-                    return JsonValue.Create(schema.Str("format") switch
-                    {
-                        "date-time" => "2024-01-01T00:00:00Z",
-                        "date" => "2024-01-01",
-                        "email" => "user@example.com",
-                        "uuid" => "00000000-0000-0000-0000-000000000000",
-                        "uri" or "url" => "https://example.com",
-                        _ => "string",
-                    });
-                default:
-                    return null;
-            }
+            return context.Resolve(node) is JsonObject schema ? GenerateSchema(context, schema, depth, visiting) : null;
         }
         finally
         {
@@ -367,6 +312,84 @@ internal static partial class OpenApiFormat
             }
         }
     }
+
+    /// <summary>An example value for a resolved schema.</summary>
+    private static JsonNode? GenerateSchema(Context context, JsonObject schema, int depth, HashSet<string> visiting)
+    {
+        if ((schema.Get("example") ?? schema.Get("default")) is { } given)
+        {
+            return given.DeepClone();
+        }
+
+        if (schema.Arr("examples").FirstOrDefault() is { } first)
+        {
+            return first.DeepClone();
+        }
+
+        if (schema.Get("allOf") is JsonArray allOf)
+        {
+            var merged = new JsonObject();
+            foreach (var (key, value) in allOf.Select(p => Generate(context, p, depth + 1, visiting)).OfType<JsonObject>().SelectMany(part => part))
+            {
+                merged[key] = value?.DeepClone();
+            }
+
+            return merged;
+        }
+
+        if ((schema.Arr("oneOf").FirstOrDefault() ?? schema.Arr("anyOf").FirstOrDefault()) is { } option)
+        {
+            return Generate(context, option, depth + 1, visiting);
+        }
+
+        if (schema.Arr("enum").FirstOrDefault() is { } choice)
+        {
+            return choice.DeepClone();
+        }
+
+        return SchemaType(schema) switch
+        {
+            "object" => GenerateObject(context, schema, depth, visiting),
+            "array" => Generate(context, schema.Get("items"), depth + 1, visiting) is { } item ? new JsonArray(item) : new JsonArray(),
+            "integer" or "number" => JsonValue.Create(0),
+            "boolean" => JsonValue.Create(false),
+            "string" => JsonValue.Create(StringExample(schema.Str("format"))),
+            _ => null,
+        };
+    }
+
+    /// <summary>The schema's type: the first that isn't null, or object when it only lists properties.</summary>
+    private static string? SchemaType(JsonObject schema)
+    {
+        var type = schema.Get("type") is JsonArray types
+            ? types.Select(t => t.Text()).FirstOrDefault(t => t != "null")
+            : schema.Str("type");
+        return type is null && schema.Get("properties") is JsonObject ? "object" : type;
+    }
+
+    private static JsonObject GenerateObject(Context context, JsonObject schema, int depth, HashSet<string> visiting)
+    {
+        var result = new JsonObject();
+        foreach (var (key, value) in schema.Obj("properties") ?? [])
+        {
+            if (!context.Resolve(value).Bool("readOnly"))
+            {
+                result[key] = Generate(context, value, depth + 1, visiting);
+            }
+        }
+
+        return result;
+    }
+
+    private static string StringExample(string? format) => format switch
+    {
+        "date-time" => "2024-01-01T00:00:00Z",
+        "date" => "2024-01-01",
+        "email" => "user@example.com",
+        "uuid" => "00000000-0000-0000-0000-000000000000",
+        "uri" or "url" => "https://example.com",
+        _ => "string",
+    };
 
     // ---- Servers and security ----
 
@@ -425,54 +448,57 @@ internal static partial class OpenApiFormat
     /// </summary>
     private static OAuth2Auth? OAuth2(Context context, JsonObject scheme, JsonNode? scopes)
     {
-        string Url(string? url)
-        {
-            if (string.IsNullOrEmpty(url) || url.Contains("://", StringComparison.Ordinal))
-            {
-                return url ?? string.Empty;
-            }
-
-            var resolved = Servers(context)
-                .Select(server => Uri.TryCreate(new Uri(server.Url + "/"), url, out var uri) ? uri.AbsoluteUri : null)
-                .OfType<string>()
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-            if (resolved.Count > 1)
-            {
-                context.Warnings.Add($"The OAuth 2.0 URL '{url}' means a different URL on each server; {resolved[0]} (on the first server) was used.");
-            }
-
-            return resolved.FirstOrDefault() ?? url;
-        }
-
-        OAuth2Auth Auth(OAuth2Grant grant, JsonObject flow)
-        {
-            context.UseAuthVariable("clientId");
-            context.UseAuthVariable("clientSecret");
-            var scope = string.Join(' ', scopes is JsonArray list ? list.Select(s => s.Text()).OfType<string>() : []);
-            return new OAuth2Auth(
-                grant,
-                Url(flow.Str("tokenUrl")),
-                "{{clientId}}",
-                "{{clientSecret}}",
-                grant == OAuth2Grant.AuthorizationCode ? Url(flow.Str("authorizationUrl")) : string.Empty,
-                Scope: scope);
-        }
-
         if (context.Swagger)
         {
             return scheme.Str("flow") switch
             {
-                "application" => Auth(OAuth2Grant.ClientCredentials, scheme),
-                "accessCode" => Auth(OAuth2Grant.AuthorizationCode, scheme),
+                "application" => OAuth2Flow(context, OAuth2Grant.ClientCredentials, scheme, scopes),
+                "accessCode" => OAuth2Flow(context, OAuth2Grant.AuthorizationCode, scheme, scopes),
                 _ => null,
             };
         }
 
         var flows = scheme.Obj("flows");
-        return flows.Obj("clientCredentials") is { } credentials ? Auth(OAuth2Grant.ClientCredentials, credentials)
-            : flows.Obj("authorizationCode") is { } code ? Auth(OAuth2Grant.AuthorizationCode, code)
-            : null;
+        if (flows.Obj("clientCredentials") is { } credentials)
+        {
+            return OAuth2Flow(context, OAuth2Grant.ClientCredentials, credentials, scopes);
+        }
+
+        return flows.Obj("authorizationCode") is { } code ? OAuth2Flow(context, OAuth2Grant.AuthorizationCode, code, scopes) : null;
+    }
+
+    private static OAuth2Auth OAuth2Flow(Context context, OAuth2Grant grant, JsonObject flow, JsonNode? scopes)
+    {
+        context.UseAuthVariable("clientId");
+        context.UseAuthVariable("clientSecret");
+        var scope = string.Join(' ', scopes is JsonArray list ? list.Select(s => s.Text()).OfType<string>() : []);
+        return new OAuth2Auth(
+            grant,
+            OAuth2Url(context, flow.Str("tokenUrl")),
+            "{{clientId}}",
+            "{{clientSecret}}",
+            grant == OAuth2Grant.AuthorizationCode ? OAuth2Url(context, flow.Str("authorizationUrl")) : string.Empty,
+            Scope: scope);
+    }
+
+    private static string OAuth2Url(Context context, string? url)
+    {
+        if (string.IsNullOrEmpty(url) || url.Contains("://", StringComparison.Ordinal))
+        {
+            return url ?? string.Empty;
+        }
+
+        var resolved = Servers(context)
+            .Select(server => Uri.TryCreate(new Uri(server.Url + "/"), url, out var uri) ? uri.AbsoluteUri : null)
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (resolved.Count > 1)
+        {
+            context.Warnings.Add($"The OAuth 2.0 URL '{url}' means a different URL on each server; {resolved[0]} (on the first server) was used.");
+        }
+
+        return resolved.FirstOrDefault() ?? url;
     }
 
     /// <summary>The auth for the first security requirement Dynpost can use.</summary>
@@ -488,54 +514,49 @@ internal static partial class OpenApiFormat
                     continue;
                 }
 
-                var type = scheme.Str("type");
-                var httpScheme = scheme.Str("scheme")?.ToLowerInvariant();
-                if (type == "basic" || (type == "http" && httpScheme == "basic"))
+                if (SchemeAuth(context, schemeName, scheme, requirement[schemeName]) is { } auth)
                 {
-                    context.UseAuthVariable("username");
-                    context.UseAuthVariable("password");
-                    return new BasicAuth("{{username}}", "{{password}}");
-                }
-
-                if (type == "http" && httpScheme == "digest")
-                {
-                    context.UseAuthVariable("username");
-                    context.UseAuthVariable("password");
-                    return new DigestAuth("{{username}}", "{{password}}");
-                }
-
-                if (type == "http" && httpScheme == "bearer")
-                {
-                    context.UseAuthVariable("token");
-                    return new BearerAuth("{{token}}");
-                }
-
-                if (type == "apiKey" && scheme.Str("in") is "header" or "query" && scheme.Str("name") is { } keyName)
-                {
-                    context.UseAuthVariable("apiKey");
-                    return new ApiKeyAuth(keyName, "{{apiKey}}", scheme.Str("in") == "query" ? ApiKeyLocation.Query : ApiKeyLocation.Header);
-                }
-
-                if (type == "oauth2" && OAuth2(context, scheme, requirement[schemeName]) is { } oauth)
-                {
-                    return oauth;
-                }
-
-                if (type is "oauth2" or "openIdConnect")
-                {
-                    context.UseAuthVariable("token");
-                    if (context.WarnedOAuth.Add(schemeName))
-                    {
-                        context.Warnings.Add($"'{schemeName}' uses {type}; Dynpost sends the token you enter as {{{{token}}}} as a bearer token but can't obtain one.");
-                    }
-
-                    return new BearerAuth("{{token}}");
+                    return auth;
                 }
             }
         }
 
         // No security at all: inherit what the folder it is imported into sets; an empty or unusable one sends none.
         return requirements is null ? RequestAuth.Inherit : RequestAuth.None;
+    }
+
+    /// <summary>The auth for a security scheme; <c>null</c> when Dynpost can't use it.</summary>
+    private static RequestAuth? SchemeAuth(Context context, string schemeName, JsonObject scheme, JsonNode? scopes)
+    {
+        var type = scheme.Str("type");
+        var httpScheme = type == "basic" ? "basic" : scheme.Str("scheme")?.ToLowerInvariant();
+        switch (type)
+        {
+            case "basic" or "http" when httpScheme is "basic" or "digest":
+                context.UseAuthVariable("username");
+                context.UseAuthVariable("password");
+                return httpScheme == "basic"
+                    ? new BasicAuth("{{username}}", "{{password}}")
+                    : new DigestAuth("{{username}}", "{{password}}");
+            case "http" when httpScheme == "bearer":
+                context.UseAuthVariable("token");
+                return new BearerAuth("{{token}}");
+            case "apiKey" when scheme.Str("in") is "header" or "query" && scheme.Str("name") is { } keyName:
+                context.UseAuthVariable("apiKey");
+                return new ApiKeyAuth(keyName, "{{apiKey}}", scheme.Str("in") == "query" ? ApiKeyLocation.Query : ApiKeyLocation.Header);
+            case "oauth2" when OAuth2(context, scheme, scopes) is { } oauth:
+                return oauth;
+            case "oauth2" or "openIdConnect":
+                context.UseAuthVariable("token");
+                if (context.WarnedOAuth.Add(schemeName))
+                {
+                    context.Warnings.Add($"'{schemeName}' uses {type}; Dynpost sends the token you enter as {{{{token}}}} as a bearer token but can't obtain one.");
+                }
+
+                return new BearerAuth("{{token}}");
+            default:
+                return null;
+        }
     }
 
     /// <summary>The description being read, with what the import has found so far.</summary>

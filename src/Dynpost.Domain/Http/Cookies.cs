@@ -114,15 +114,18 @@ public static class SetCookieHeader
         return cookie;
     }
 
-    private static DateTimeOffset? ParseDate(string text) =>
-        DateTimeOffset.TryParseExact(
+    private static DateTimeOffset? ParseDate(string text)
+    {
+        if (DateTimeOffset.TryParseExact(
             text,
             DateFormats,
             CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces,
-            out var date)
-            ? date
-            : DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out date)
-                ? date
-                : null;
+            out var date))
+        {
+            return date;
+        }
+
+        return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out date) ? date : null;
+    }
 }

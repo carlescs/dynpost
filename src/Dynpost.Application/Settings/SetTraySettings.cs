@@ -17,10 +17,11 @@ public sealed class SetTraySettings(IAppSettingsStore store, ISystemTray tray)
             return new Error(UnsupportedCode, "This desktop can't show a tray icon.");
         }
 
+        var stored = settings.ShowsIcon() ? settings : null;
         var saved = await store.UpdateAsync(
             current => (current.Tray ?? TraySettings.Default) == settings
                 ? current
-                : current with { Tray = settings.ShowsIcon() ? settings : null },
+                : current with { Tray = stored },
             cancellationToken);
         if (!saved.IsSuccess)
         {

@@ -233,34 +233,23 @@ public sealed record RunPlan(
             errors.Add("The plan needs a name.");
         }
 
-        foreach (var environment in EnvironmentList)
+        ValidateEnvironments(errors);
+        ValidateRequestList(errors);
+        ValidateLoad(errors);
+        ValidateRequestSettings(errors);
+        return errors;
+    }
+
+    private void ValidateEnvironments(List<string> errors)
+    {
+        foreach (var environment in EnvironmentList.Where(e => !WorkspaceLayout.IsEnvironmentPath(e)))
         {
-            if (!WorkspaceLayout.IsEnvironmentPath(environment))
-            {
-                errors.Add($"'environments' must list environment files such as {WorkspaceLayout.EnvironmentsFolder}/dev.yaml, not '{environment}'.");
-            }
+            errors.Add($"'environments' must list environment files such as {WorkspaceLayout.EnvironmentsFolder}/dev.yaml, not '{environment}'.");
         }
 
-        foreach (var (key, weight) in EnvironmentWeightsByPath)
-        {
-            if (!EnvironmentList.Any(environment => environment.Value == key))
-            {
-                errors.Add($"'environmentWeights' refers to '{key}', which is not in the environment list.");
-            }
-            else if (!double.IsFinite(weight) || weight < 0)
-            {
-                errors.Add($"The weight of '{key}' must be zero or more.");
-            }
-        }
-
-        foreach (var path in DisabledEnvironmentList)
-        {
-            if (!EnvironmentList.Any(environment => environment.Value == path))
-            {
-                errors.Add($"'disabledEnvironments' refers to '{path}', which is not in the environment list.");
-            }
-        }
-
+        bool Listed(string path) => EnvironmentList.Any(environment => environment.Value == path);
+        CheckWeights(EnvironmentWeightsByPath, Listed, "environmentWeights", "environment", errors);
+        CheckListed(DisabledEnvironmentList, Listed, "disabledEnvironments", "environment", errors);
         if (EnvironmentList.Count > 0 && EnabledEnvironments.Count == 0)
         {
             errors.Add("Enable at least one environment, or remove them all to use the selected one.");
@@ -270,7 +259,10 @@ public sealed record RunPlan(
         {
             errors.Add("At least one environment needs a weight greater than zero.");
         }
+    }
 
+    private void ValidateRequestList(List<string> errors)
+    {
         if (Requests.Count == 0)
         {
             errors.Add("List at least one request to send.");
@@ -280,34 +272,19 @@ public sealed record RunPlan(
             errors.Add("Enable at least one request to send.");
         }
 
-        foreach (var path in DisabledRequests)
-        {
-            if (!Requests.Any(request => request.Value == path))
-            {
-                errors.Add($"'disabled' refers to '{path}', which is not in the request list.");
-            }
-        }
+        CheckListed(DisabledRequests, IsListedRequest, "disabled", "request", errors);
+    }
 
+    private void ValidateLoad(List<string> errors)
+    {
         if (Load.Threads is < 1 or > MaxThreads)
         {
             errors.Add($"'load.threads' must be between 1 and {MaxThreads}.");
         }
 
-        if (Load.Iterations is not null && Load.Duration is not null)
+        if (LoadLengthError() is { } length)
         {
-            errors.Add("Use either 'load.iterations' or 'load.duration', not both.");
-        }
-        else if (Load.Iterations is null && Load.Duration is null)
-        {
-            errors.Add("Set 'load.iterations' or 'load.duration'.");
-        }
-        else if (Load.Iterations is < 1 or > MaxIterations)
-        {
-            errors.Add($"'load.iterations' must be between 1 and {MaxIterations}.");
-        }
-        else if (Load.Duration is { } duration && (duration <= TimeSpan.Zero || duration > MaxDuration))
-        {
-            errors.Add("'load.duration' must be longer than zero and at most 24h.");
+            errors.Add(length);
         }
 
         if (Load.ThinkMin > Load.ThinkMax)
@@ -319,41 +296,72 @@ public sealed record RunPlan(
         {
             errors.Add("'load.maxRps' must be greater than zero.");
         }
+    }
 
-        foreach (var key in Assertions.Keys)
+    /// <summary>What is wrong with how long the run lasts (its iterations or duration); null when nothing is.</summary>
+    private string? LoadLengthError()
+    {
+        if (Load.Iterations is not null && Load.Duration is not null)
         {
-            if (key != AllRequests && !Requests.Any(request => request.Value == key))
-            {
-                errors.Add($"'assert' refers to '{key}', which is not in the request list.");
-            }
+            return "Use either 'load.iterations' or 'load.duration', not both.";
         }
 
-        foreach (var (key, weight) in RequestWeights)
+        if (Load.Iterations is null && Load.Duration is null)
         {
-            if (!Requests.Any(request => request.Value == key))
+            return "Set 'load.iterations' or 'load.duration'.";
+        }
+
+        if (Load.Iterations is < 1 or > MaxIterations)
+        {
+            return $"'load.iterations' must be between 1 and {MaxIterations}.";
+        }
+
+        return Load.Duration is { } duration && (duration <= TimeSpan.Zero || duration > MaxDuration)
+            ? "'load.duration' must be longer than zero and at most 24h."
+            : null;
+    }
+
+    private void ValidateRequestSettings(List<string> errors)
+    {
+        CheckListed(Assertions.Keys.Where(key => key != AllRequests), IsListedRequest, "assert", "request", errors);
+        CheckWeights(RequestWeights, IsListedRequest, "weights", "request", errors);
+        CheckListed(BodySources.Keys, IsListedRequest, "bodies", "request", errors);
+        if (Order == RequestOrder.Random && EnabledRequests.Count > 0 && EnabledRequests.All(request => WeightOf(request) <= 0))
+        {
+            errors.Add("At least one request needs a weight greater than zero.");
+        }
+    }
+
+    private bool IsListedRequest(string path) => Requests.Any(request => request.Value == path);
+
+    /// <summary>Reports the paths a setting refers to that aren't in the plan's list.</summary>
+    private static void CheckListed(IEnumerable<string> paths, Func<string, bool> listed, string setting, string list, List<string> errors)
+    {
+        foreach (var path in paths.Where(path => !listed(path)))
+        {
+            errors.Add($"'{setting}' refers to '{path}', which is not in the {list} list.");
+        }
+    }
+
+    /// <summary>Reports weights of paths that aren't in the plan's list, and weights that aren't zero or more.</summary>
+    private static void CheckWeights(
+        IEnumerable<KeyValuePair<string, double>> weights,
+        Func<string, bool> listed,
+        string setting,
+        string list,
+        List<string> errors)
+    {
+        foreach (var (key, weight) in weights)
+        {
+            if (!listed(key))
             {
-                errors.Add($"'weights' refers to '{key}', which is not in the request list.");
+                errors.Add($"'{setting}' refers to '{key}', which is not in the {list} list.");
             }
             else if (!double.IsFinite(weight) || weight < 0)
             {
                 errors.Add($"The weight of '{key}' must be zero or more.");
             }
         }
-
-        foreach (var key in BodySources.Keys)
-        {
-            if (!Requests.Any(request => request.Value == key))
-            {
-                errors.Add($"'bodies' refers to '{key}', which is not in the request list.");
-            }
-        }
-
-        if (Order == RequestOrder.Random && EnabledRequests.Count > 0 && EnabledRequests.All(request => WeightOf(request) <= 0))
-        {
-            errors.Add("At least one request needs a weight greater than zero.");
-        }
-
-        return errors;
     }
 
     /// <summary>The relative chance of a request with <see cref="RequestOrder.Random"/>.</summary>

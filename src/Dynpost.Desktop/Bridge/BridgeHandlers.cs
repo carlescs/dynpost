@@ -33,17 +33,7 @@ internal static class BridgeHandlers
         T Use<T>() where T : notnull => services.GetRequiredService<T>();
 
         return new BridgeRouter()
-            .Register(BridgeMessageTypes.WorkspacePick, async ct =>
-            {
-                var folder = await dialogs.PickFolderAsync("Open workspace folder");
-                if (folder is null)
-                {
-                    return Result<WorkspaceDto?>.Success(null);
-                }
-
-                var opened = await Use<OpenWorkspace>().ExecuteAsync(folder, ct);
-                return opened.IsSuccess ? opened.Value : Result<WorkspaceDto?>.Failure(opened.Error!);
-            })
+            .Register(BridgeMessageTypes.WorkspacePick, ct => PickWorkspaceAsync(services, dialogs, ct))
             .Register<OpenWorkspacePayload, WorkspaceDto>(BridgeMessageTypes.WorkspaceOpen,
                 (p, ct) => Use<OpenWorkspace>().ExecuteAsync(p.Path, ct))
             .Register(BridgeMessageTypes.WorkspacePickCloneFolder,
@@ -66,49 +56,15 @@ internal static class BridgeHandlers
                 _ => Task.FromResult(NoValue(Use<ShowWorkspaceFolder>().Execute())))
             .Register(BridgeMessageTypes.WorkspaceExportFormats,
                 _ => Task.FromResult(Result<IReadOnlyList<ExportFormatDto>>.Success(Use<ExportWorkspace>().Formats())))
-            .Register<ExportWorkspacePayload, ExportResultDto?>(BridgeMessageTypes.WorkspaceExport, async (p, ct) =>
-            {
-                var exporter = Use<ExportWorkspace>();
-                var format = exporter.Formats().FirstOrDefault(f => string.Equals(f.Id, p.Format, StringComparison.OrdinalIgnoreCase));
-                if (format is null)
-                {
-                    return new Error(ErrorCodes.InvalidRequest, $"Unknown export format '{p.Format}'.");
-                }
-
-                var destination = await dialogs.PickSaveFileAsync($"Export as {format.Name}", [new FileFilter(format.Name, ["*.json"])]);
-                if (destination is null)
-                {
-                    return Result<ExportResultDto?>.Success(null);
-                }
-
-                var exported = await exporter.ExecuteAsync(new ExportWorkspaceRequest(format.Id, destination, p.IncludeEnvironments), ct);
-                return exported.IsSuccess ? exported.Value : Result<ExportResultDto?>.Failure(exported.Error!);
-            })
-            .Register<ImportCollectionPayload, ImportResultDto?>(BridgeMessageTypes.WorkspaceImport, async (p, ct) =>
-            {
-                var source = await dialogs.PickFileAsync("Import requests", ImportFilters);
-                if (source is null)
-                {
-                    return Result<ImportResultDto?>.Success(null);
-                }
-
-                var imported = await Use<ImportCollection>().ExecuteAsync(new ImportCollectionRequest(source, p.Folder), ct);
-                return imported.IsSuccess ? imported.Value : Result<ImportResultDto?>.Failure(imported.Error!);
-            })
+            .Register<ExportWorkspacePayload, ExportResultDto?>(BridgeMessageTypes.WorkspaceExport,
+                (p, ct) => ExportAsync(services, dialogs, p, ct))
+            .Register<ImportCollectionPayload, ImportResultDto?>(BridgeMessageTypes.WorkspaceImport,
+                (p, ct) => ImportAsync(services, dialogs, p, ct))
             .Register<LoadRequestPayload, RequestDto>(BridgeMessageTypes.RequestLoad,
                 (p, ct) => Use<LoadRequest>().ExecuteAsync(p.Path, ct))
-            .Register(BridgeMessageTypes.RequestPickFile, async _ =>
-            {
-                var path = await dialogs.PickFileAsync("Select request body file", [new FileFilter("All files", ["*.*"])]);
-                return Result<PickedRequestFileDto?>.Success(path is null ? null : Use<InspectRequestFiles>().Picked([path])[0]);
-            })
-            .Register<PickRequestFilesPayload, IReadOnlyList<PickedRequestFileDto>>(BridgeMessageTypes.RequestPickFiles, async (p, _) =>
-            {
-                IReadOnlyList<string> paths = p.Multiple
-                    ? await dialogs.PickFilesAsync("Select files", [new FileFilter("All files", ["*.*"])])
-                    : await dialogs.PickFileAsync("Select file", [new FileFilter("All files", ["*.*"])]) is { } path ? [path] : [];
-                return Result<IReadOnlyList<PickedRequestFileDto>>.Success(Use<InspectRequestFiles>().Picked(paths));
-            })
+            .Register(BridgeMessageTypes.RequestPickFile, _ => PickRequestFileAsync(services, dialogs))
+            .Register<PickRequestFilesPayload, IReadOnlyList<PickedRequestFileDto>>(BridgeMessageTypes.RequestPickFiles,
+                (p, _) => PickRequestFilesAsync(services, dialogs, p.Multiple))
             .Register<InspectRequestFilesPayload, IReadOnlyList<RequestFileInfoDto>>(BridgeMessageTypes.RequestInspectFiles,
                 (p, _) => Task.FromResult(Result<IReadOnlyList<RequestFileInfoDto>>.Success(Use<InspectRequestFiles>().Execute(p.Paths ?? []))))
             .Register<CreateRequestPayload, SavedRequestDto>(BridgeMessageTypes.RequestCreate,
@@ -147,24 +103,8 @@ internal static class BridgeHandlers
                 (p, ct) => Use<DeleteResponseHistory>().ExecuteAsync(p.Path, p.Id, ct))
             .Register<CancelRequestPayload, bool>(BridgeMessageTypes.RequestCancel,
                 (p, _) => Task.FromResult(Result<bool>.Success(Use<CancelRequest>().Execute(p.Id))))
-            .Register<SaveResponseBodyPayload, SavedFileDto?>(BridgeMessageTypes.ResponseSaveBody, async (p, ct) =>
-            {
-                var saver = Use<SaveResponseBody>();
-                var fileName = saver.SuggestedFileName(p.Id);
-                if (!fileName.IsSuccess)
-                {
-                    return fileName.Error!;
-                }
-
-                var destination = await dialogs.PickSaveFileAsync($"Save response as {fileName.Value}", SaveFilters(fileName.Value));
-                if (destination is null)
-                {
-                    return Result<SavedFileDto?>.Success(null);
-                }
-
-                var saved = await saver.ExecuteAsync(p.Id, destination, ct);
-                return saved.IsSuccess ? new SavedFileDto(saved.Value) : Result<SavedFileDto?>.Failure(saved.Error!);
-            })
+            .Register<SaveResponseBodyPayload, SavedFileDto?>(BridgeMessageTypes.ResponseSaveBody,
+                (p, ct) => SaveResponseBodyAsync(services, dialogs, p.Id, ct))
             .Register(BridgeMessageTypes.RunPlanList,
                 ct => Use<ListRunPlans>().ExecuteAsync(ct))
             .Register<RunPlanPathPayload, RunPlanDocumentDto>(BridgeMessageTypes.RunPlanOpen,
@@ -288,9 +228,7 @@ internal static class BridgeHandlers
             .Register<GitConflictPayload, GitConflictDto>(BridgeMessageTypes.GitConflict,
                 async (p, ct) => (await Use<GetConflict>().ExecuteAsync(p.Path, ct)).Map(GitConflictDto.From))
             .Register<GitResolvePayload, GitStatusDto>(BridgeMessageTypes.GitResolve,
-                async (p, ct) => ParseResolution(p.Resolution) is { } resolution
-                    ? (await Use<ResolveConflict>().ExecuteAsync(new ResolveConflictRequest(p.Path, resolution), ct)).Map(GitStatusDto.From)
-                    : new Error(BridgeErrorCodes.BadPayload, $"Unknown resolution '{p.Resolution}'; use ours, theirs or edited."))
+                (p, ct) => ResolveConflictAsync(services, p, ct))
             .Register<GitDiscardPayload, GitStatusDto>(BridgeMessageTypes.GitDiscard,
                 async (p, ct) => (await Use<DiscardChanges>().ExecuteAsync(p.Paths ?? [], ct)).Map(GitStatusDto.From))
             .Register(BridgeMessageTypes.GitAbortMerge,
@@ -391,11 +329,108 @@ internal static class BridgeHandlers
             .Register(BridgeMessageTypes.WindowStartDrag,
                 _ => Task.FromResult(Done(window.StartDrag)))
             .Register<WindowResizePayload, Unit?>(BridgeMessageTypes.WindowStartResize,
-                (p, _) => Task.FromResult(
-                    ParseEdge(p.Edge) is { } edge
-                        ? Done(() => window.StartResize(edge))
-                        : Result<Unit?>.Failure(new Error(ErrorCodes.InvalidRequest, $"Unknown window edge '{p.Edge}'."))));
+                (p, _) => Task.FromResult(StartResize(window, p.Edge)));
     }
+
+    private static async Task<Result<WorkspaceDto?>> PickWorkspaceAsync(IServiceProvider services, IFileDialogs dialogs, CancellationToken ct)
+    {
+        var folder = await dialogs.PickFolderAsync("Open workspace folder");
+        if (folder is null)
+        {
+            return Result<WorkspaceDto?>.Success(null);
+        }
+
+        var opened = await services.GetRequiredService<OpenWorkspace>().ExecuteAsync(folder, ct);
+        return opened.IsSuccess ? opened.Value : Result<WorkspaceDto?>.Failure(opened.Error!);
+    }
+
+    private static async Task<Result<ExportResultDto?>> ExportAsync(IServiceProvider services, IFileDialogs dialogs, ExportWorkspacePayload p, CancellationToken ct)
+    {
+        var exporter = services.GetRequiredService<ExportWorkspace>();
+        var format = exporter.Formats().FirstOrDefault(f => string.Equals(f.Id, p.Format, StringComparison.OrdinalIgnoreCase));
+        if (format is null)
+        {
+            return new Error(ErrorCodes.InvalidRequest, $"Unknown export format '{p.Format}'.");
+        }
+
+        var destination = await dialogs.PickSaveFileAsync($"Export as {format.Name}", [new FileFilter(format.Name, ["*.json"])]);
+        if (destination is null)
+        {
+            return Result<ExportResultDto?>.Success(null);
+        }
+
+        var exported = await exporter.ExecuteAsync(new ExportWorkspaceRequest(format.Id, destination, p.IncludeEnvironments), ct);
+        return exported.IsSuccess ? exported.Value : Result<ExportResultDto?>.Failure(exported.Error!);
+    }
+
+    private static async Task<Result<ImportResultDto?>> ImportAsync(IServiceProvider services, IFileDialogs dialogs, ImportCollectionPayload p, CancellationToken ct)
+    {
+        var source = await dialogs.PickFileAsync("Import requests", ImportFilters);
+        if (source is null)
+        {
+            return Result<ImportResultDto?>.Success(null);
+        }
+
+        var imported = await services.GetRequiredService<ImportCollection>().ExecuteAsync(new ImportCollectionRequest(source, p.Folder), ct);
+        return imported.IsSuccess ? imported.Value : Result<ImportResultDto?>.Failure(imported.Error!);
+    }
+
+    private static async Task<Result<PickedRequestFileDto?>> PickRequestFileAsync(IServiceProvider services, IFileDialogs dialogs)
+    {
+        var path = await dialogs.PickFileAsync("Select request body file", [new FileFilter("All files", ["*.*"])]);
+        return Result<PickedRequestFileDto?>.Success(path is null ? null : services.GetRequiredService<InspectRequestFiles>().Picked([path])[0]);
+    }
+
+    private static async Task<Result<IReadOnlyList<PickedRequestFileDto>>> PickRequestFilesAsync(IServiceProvider services, IFileDialogs dialogs, bool multiple)
+    {
+        IReadOnlyList<string> paths;
+        if (multiple)
+        {
+            paths = await dialogs.PickFilesAsync("Select files", [new FileFilter("All files", ["*.*"])]);
+        }
+        else
+        {
+            var path = await dialogs.PickFileAsync("Select file", [new FileFilter("All files", ["*.*"])]);
+            paths = path is null ? [] : [path];
+        }
+
+        return Result<IReadOnlyList<PickedRequestFileDto>>.Success(services.GetRequiredService<InspectRequestFiles>().Picked(paths));
+    }
+
+    private static async Task<Result<SavedFileDto?>> SaveResponseBodyAsync(IServiceProvider services, IFileDialogs dialogs, string id, CancellationToken ct)
+    {
+        var saver = services.GetRequiredService<SaveResponseBody>();
+        var fileName = saver.SuggestedFileName(id);
+        if (!fileName.IsSuccess)
+        {
+            return fileName.Error!;
+        }
+
+        var destination = await dialogs.PickSaveFileAsync($"Save response as {fileName.Value}", SaveFilters(fileName.Value));
+        if (destination is null)
+        {
+            return Result<SavedFileDto?>.Success(null);
+        }
+
+        var saved = await saver.ExecuteAsync(id, destination, ct);
+        return saved.IsSuccess ? new SavedFileDto(saved.Value) : Result<SavedFileDto?>.Failure(saved.Error!);
+    }
+
+    private static async Task<Result<GitStatusDto>> ResolveConflictAsync(IServiceProvider services, GitResolvePayload p, CancellationToken ct)
+    {
+        if (ParseResolution(p.Resolution) is not { } resolution)
+        {
+            return new Error(BridgeErrorCodes.BadPayload, $"Unknown resolution '{p.Resolution}'; use ours, theirs or edited.");
+        }
+
+        var resolved = await services.GetRequiredService<ResolveConflict>().ExecuteAsync(new ResolveConflictRequest(p.Path, resolution), ct);
+        return resolved.Map(GitStatusDto.From);
+    }
+
+    private static Result<Unit?> StartResize(IAppWindow window, string? edgeName) =>
+        ParseEdge(edgeName) is { } edge
+            ? Done(() => window.StartResize(edge))
+            : Result<Unit?>.Failure(new Error(ErrorCodes.InvalidRequest, $"Unknown window edge '{edgeName}'."));
 
     /// <summary>The files the import dialog offers: Postman, Insomnia and HAR files are JSON; OpenAPI can be YAML; JMeter plans are XML.</summary>
     private static readonly IReadOnlyList<FileFilter> ImportFilters =

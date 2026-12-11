@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { Mock } from 'vitest';
-import { RequestDto, WorkspaceDto } from '../models/messages';
+import { BridgeMessages, RequestDto, WorkspaceDto } from '../models/messages';
 import { Bridge, BridgeError } from './bridge';
 import { CompareItem, CompareStore } from './compare-store';
 import { Dialogs } from './dialogs';
@@ -39,7 +39,7 @@ describe('CompareStore', () => {
   let workspaceStore: WorkspaceStore;
 
   beforeEach(async () => {
-    send = vi.fn(async (type: string, payload: any) => {
+    send = vi.fn(async (type: string, payload: unknown) => {
       switch (type) {
         case 'workspace.openLast':
           return workspace;
@@ -49,14 +49,18 @@ describe('CompareStore', () => {
         case 'run.list':
           return [];
         case 'request.load': {
-          const file = files[payload.path];
+          const file = files[(payload as BridgeMessages['request.load']['payload']).path];
           if (!file) throw new BridgeError('not_found', 'File not found.');
           return structuredClone(file);
         }
-        case 'request.viewFile':
-          return `name: ${payload.request.name}\nurl: ${payload.request.url}\n`;
-        case 'runPlan.open':
-          return { path: payload.path, yaml: plans[payload.path], error: null };
+        case 'request.viewFile': {
+          const { request } = payload as BridgeMessages['request.viewFile']['payload'];
+          return `name: ${request.name}\nurl: ${request.url}\n`;
+        }
+        case 'runPlan.open': {
+          const { path } = payload as BridgeMessages['runPlan.open']['payload'];
+          return { path, yaml: plans[path], error: null };
+        }
         default:
           return null;
       }

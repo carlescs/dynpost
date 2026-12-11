@@ -13,6 +13,7 @@ import { RunStore, isRunPlanDirty } from './run-store';
 import { WorkspaceStore } from './workspace-store';
 import { Dialogs } from './dialogs';
 import { testDateTime, useTestDateFormat } from '../testing/date-format';
+import { answer, BridgeHandlers } from '../testing/bridge-handlers';
 
 const comparison = (baseline: string, current: string): RunComparisonDto =>
   ({
@@ -30,7 +31,7 @@ describe('RunStore', () => {
   let dialogs: { confirm: Mock };
   beforeEach(() => (dialogs = { confirm: vi.fn().mockResolvedValue(true) }));
   let send: Mock;
-  let handlers: Record<string, (payload: any) => unknown>;
+  let handlers: BridgeHandlers;
   let store: RunStore;
   let workspace: WorkspaceStore;
 
@@ -49,11 +50,7 @@ describe('RunStore', () => {
       'run.clear': () => null,
       'run.compare': (p) => comparison(p.baselineRunId, p.runId),
     };
-    send = vi.fn(async (type: string, payload: unknown) => {
-      const handler = handlers[type];
-      if (!handler) throw new Error(`Unexpected message ${type}`);
-      return handler(payload);
-    });
+    send = vi.fn(async (type: string, payload: unknown) => answer(handlers, type, payload));
     TestBed.configureTestingModule({
       providers: [
         { provide: Bridge, useValue: { isDesktop: true, send } },

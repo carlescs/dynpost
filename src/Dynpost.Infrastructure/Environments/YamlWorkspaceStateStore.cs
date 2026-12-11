@@ -16,9 +16,12 @@ public sealed class YamlWorkspaceStateStore : IWorkspaceStateStore
         try
         {
             var text = await ReadIfExistsAsync(LocalWorkspaceFolder.FilePath(root, FileName), cancellationToken);
-            return text is null
-                ? WorkspaceState.Default
-                : new WorkspaceState(OptionalString(LoadMapping(text), "environment") is { Length: > 0 } id ? id : null);
+            if (text is null)
+            {
+                return WorkspaceState.Default;
+            }
+
+            return new WorkspaceState(OptionalString(LoadMapping(text), "environment") is { Length: > 0 } id ? id : null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or WorkspaceFileFormatException)
         {

@@ -174,34 +174,13 @@ public sealed class SaveEnvironment(
         var savedId = id;
         if (target is not null && target != id)
         {
-            var moved = store.Move(root.Value, id, target);
+            var moved = await MoveAsync(root.Value, id, target, cancellationToken);
             if (!moved.IsSuccess)
             {
                 return moved.Error!;
             }
 
             savedId = target;
-
-            // A local-only environment must stay out of git under its new file name.
-            var followed = localFiles.Move(root.Value, LocalOnlyPaths.Environment(id), LocalOnlyPaths.Environment(savedId));
-            if (!followed.IsSuccess)
-            {
-                return followed.Error!;
-            }
-
-            var selected = await state.LoadAsync(root.Value, cancellationToken);
-            if (selected.ActiveEnvironment == id)
-            {
-                await state.SaveAsync(root.Value, selected with { ActiveEnvironment = savedId }, cancellationToken);
-            }
-
-            await CookieJars.MoveAsync(cookieJars, root.Value, id, savedId, cancellationToken);
-            await CapturedValues.MoveAsync(captures, root.Value, id, savedId, cancellationToken);
-            await OAuth2TokenCache.MoveAsync(tokens, root.Value, id, savedId, cancellationToken);
-            if (certificates is not null)
-            {
-                await ClientCertificates.MoveAsync(certificates, root.Value, id, savedId, cancellationToken);
-            }
         }
 
         if (!environment.Value.CookieJar)
@@ -214,6 +193,42 @@ public sealed class SaveEnvironment(
         return saved.IsSuccess
             ? new SavedEnvironmentDto(savedId, EnvironmentMapper.ToDto(environment.Value, EnvironmentMapper.SecretValues(environment.Value)))
             : saved.Error!;
+    }
+
+    /// <summary>
+    /// Renames the environment's file, with what follows it: its local-only line, the active
+    /// selection, cookies, captured values, OAuth 2.0 tokens and client certificates.
+    /// </summary>
+    private async Task<Result<Unit>> MoveAsync(string root, string id, string target, CancellationToken cancellationToken)
+    {
+        var moved = store.Move(root, id, target);
+        if (!moved.IsSuccess)
+        {
+            return moved.Error!;
+        }
+
+        // A local-only environment must stay out of git under its new file name.
+        var followed = localFiles.Move(root, LocalOnlyPaths.Environment(id), LocalOnlyPaths.Environment(target));
+        if (!followed.IsSuccess)
+        {
+            return followed.Error!;
+        }
+
+        var selected = await state.LoadAsync(root, cancellationToken);
+        if (selected.ActiveEnvironment == id)
+        {
+            await state.SaveAsync(root, selected with { ActiveEnvironment = target }, cancellationToken);
+        }
+
+        await CookieJars.MoveAsync(cookieJars, root, id, target, cancellationToken);
+        await CapturedValues.MoveAsync(captures, root, id, target, cancellationToken);
+        await OAuth2TokenCache.MoveAsync(tokens, root, id, target, cancellationToken);
+        if (certificates is not null)
+        {
+            await ClientCertificates.MoveAsync(certificates, root, id, target, cancellationToken);
+        }
+
+        return Unit.Value;
     }
 
     private async Task<string?> RenameTargetAsync(string root, string id, string newName, CancellationToken cancellationToken)

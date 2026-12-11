@@ -48,26 +48,10 @@ public static class OAuth2TokenResponse
 
         if (!success || string.IsNullOrEmpty(accessToken))
         {
-            var error = fields.GetValueOrDefault("error");
-            var description = fields.GetValueOrDefault("error_description");
-            var status = $"{response.StatusCode}{(string.IsNullOrEmpty(response.ReasonPhrase) ? string.Empty : " " + response.ReasonPhrase)}";
-            return new Error(
-                error == "invalid_grant" ? OAuth2Errors.GrantRejectedCode : OAuth2Errors.FailedCode,
-                !string.IsNullOrEmpty(error)
-                    ? $"The token endpoint refused the request ({status}): {error}{(string.IsNullOrEmpty(description) ? "." : $" — {description}")}"
-                    : success
-                        ? $"The token endpoint's answer has no access token ({status})."
-                        : $"The token endpoint answered {status}.");
+            return Refused(response, fields, success);
         }
 
-        DateTimeOffset? expires = null;
-        if (fields.GetValueOrDefault("expires_in") is { } expiresIn
-            && double.TryParse(expiresIn, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
-            && seconds >= 0)
-        {
-            expires = now.AddSeconds(Math.Min(seconds, 100L * 365 * 24 * 3600));
-        }
-
+        var expires = Expires(fields.GetValueOrDefault("expires_in"), now);
         var refreshToken = fields.GetValueOrDefault("refresh_token");
         return new OAuth2Token(
             settings.TokenUrl.AbsoluteUri,
@@ -79,28 +63,66 @@ public static class OAuth2TokenResponse
             now);
     }
 
+    /// <summary>Why an answer has no access token: the endpoint's error, or the status it answered with.</summary>
+    private static Error Refused(HttpResponseData response, Dictionary<string, string> fields, bool success)
+    {
+        var error = fields.GetValueOrDefault("error");
+        var description = fields.GetValueOrDefault("error_description");
+        var status = string.IsNullOrEmpty(response.ReasonPhrase) ? $"{response.StatusCode}" : $"{response.StatusCode} {response.ReasonPhrase}";
+        var code = error == "invalid_grant" ? OAuth2Errors.GrantRejectedCode : OAuth2Errors.FailedCode;
+        if (!string.IsNullOrEmpty(error))
+        {
+            var details = string.IsNullOrEmpty(description) ? "." : $" — {description}";
+            return new Error(code, $"The token endpoint refused the request ({status}): {error}{details}");
+        }
+
+        return new Error(code, success
+            ? $"The token endpoint's answer has no access token ({status})."
+            : $"The token endpoint answered {status}.");
+    }
+
+    /// <summary>When a token given <c>expires_in</c> seconds at <paramref name="now"/> expires; null when unknown.</summary>
+    private static DateTimeOffset? Expires(string? expiresIn, DateTimeOffset now)
+    {
+        if (expiresIn is null
+            || !double.TryParse(expiresIn, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+            || seconds < 0)
+        {
+            return null;
+        }
+
+        return now.AddSeconds(Math.Min(seconds, 100L * 365 * 24 * 3600));
+    }
+
     /// <summary>
     /// The top-level fields of the answer: JSON as asked for, or a form-encoded body, which some
     /// older servers (GitHub, …) send. Numbers and booleans are kept as their text.
     /// </summary>
     private static Dictionary<string, string> Fields(HttpResponseData response, string text)
     {
-        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         var contentType = response.Headers
             .FirstOrDefault(h => string.Equals(h.Key, "Content-Type", StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
+        return contentType.Contains("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)
+            ? FormFields(text)
+            : JsonFields(text);
+    }
 
-        if (contentType.Contains("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
+    private static Dictionary<string, string> FormFields(string text)
+    {
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var pair in text.Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
-            foreach (var pair in text.Split('&', StringSplitOptions.RemoveEmptyEntries))
-            {
-                var equals = pair.IndexOf('=');
-                var name = WebUtility.UrlDecode(equals < 0 ? pair : pair[..equals]);
-                fields.TryAdd(name, equals < 0 ? string.Empty : WebUtility.UrlDecode(pair[(equals + 1)..]));
-            }
-
-            return fields;
+            var equals = pair.IndexOf('=');
+            var name = WebUtility.UrlDecode(equals < 0 ? pair : pair[..equals]);
+            fields.TryAdd(name, equals < 0 ? string.Empty : WebUtility.UrlDecode(pair[(equals + 1)..]));
         }
 
+        return fields;
+    }
+
+    private static Dictionary<string, string> JsonFields(string text)
+    {
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         try
         {
             using var document = JsonDocument.Parse(text);

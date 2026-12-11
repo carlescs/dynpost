@@ -1,11 +1,22 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import type { Mock } from 'vitest';
+import { EnvironmentSummaryDto } from '../../../../models/messages';
 import { EnvironmentStore } from '../../../../services/environment-store';
 import { WorkspaceStore } from '../../../../services/workspace-store';
 import { EnvironmentsView } from './environments-view';
 
 describe('EnvironmentsView', () => {
-  let store: any;
+  let store: {
+    environments: ReturnType<typeof signal<EnvironmentSummaryDto[]>>;
+    activeId: ReturnType<typeof signal<string | null>>;
+    draft: ReturnType<typeof signal<null>>;
+    select: Mock;
+    edit: Mock;
+    clone: Mock;
+    create: Mock;
+    refresh: Mock;
+  };
 
   function render() {
     TestBed.configureTestingModule({

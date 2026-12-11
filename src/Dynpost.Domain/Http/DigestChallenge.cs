@@ -81,7 +81,7 @@ public sealed record DigestChallenge(
         int nonceCount = 1,
         byte[]? body = null)
     {
-        var qop = Qop.Contains("auth") ? "auth" : Qop.Contains("auth-int") ? "auth-int" : null;
+        var qop = ChooseQop();
         var nc = nonceCount.ToString("x8", CultureInfo.InvariantCulture);
         var sha256 = Algorithm.StartsWith("SHA-256", StringComparison.Ordinal);
         string H(string text) => Hash(Encoding.UTF8.GetBytes(text), sha256);
@@ -121,6 +121,17 @@ public sealed record DigestChallenge(
         return builder.ToString();
     }
 
+    /// <summary>The quality of protection to use: <c>auth</c> when offered, else <c>auth-int</c>; null when none is.</summary>
+    private string? ChooseQop()
+    {
+        if (Qop.Contains("auth"))
+        {
+            return "auth";
+        }
+
+        return Qop.Contains("auth-int") ? "auth-int" : null;
+    }
+
     private static string Hash(byte[] data, bool sha256) =>
         Convert.ToHexStringLower(sha256 ? SHA256.HashData(data) : MD5.HashData(data));
 
@@ -148,15 +159,8 @@ public sealed record DigestChallenge(
             SkipSpaces(header, ref position);
             if (position < header.Length && header[position] == '=')
             {
-                position++;
-                SkipSpaces(header, ref position);
-                var value = position < header.Length && header[position] == '"'
-                    ? ReadQuoted(header, ref position)
-                    : ReadToken(header, ref position);
-                if (scheme is not null)
-                {
-                    parameters.TryAdd(token, value);
-                }
+                // Parameters before the first scheme go to a dictionary that is then dropped.
+                parameters.TryAdd(token, ReadValue(header, ref position));
             }
             else
             {
@@ -175,6 +179,16 @@ public sealed record DigestChallenge(
         {
             yield return (scheme, parameters);
         }
+    }
+
+    /// <summary>Reads a parameter's value after its <c>=</c>: a token or a quoted string.</summary>
+    private static string ReadValue(string text, ref int position)
+    {
+        position++;
+        SkipSpaces(text, ref position);
+        return position < text.Length && text[position] == '"'
+            ? ReadQuoted(text, ref position)
+            : ReadToken(text, ref position);
     }
 
     private static void SkipSpaces(string text, ref int position)

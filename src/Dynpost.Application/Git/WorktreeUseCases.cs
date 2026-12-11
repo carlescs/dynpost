@@ -78,33 +78,14 @@ public sealed class CreateWorktree(
             return GitErrors.NoCommitsForWorktree();
         }
 
-        var branches = current.Value.Branches;
-        string branch;
-        if (request.CreateBranch)
+        var branch = ChooseBranch(request, current.Value.Branches);
+        if (branch.IsFailure)
         {
-            if (!BranchName.TryCreate(request.Branch, out var newName, out var branchError))
-            {
-                return GitErrors.InvalidBranchName(branchError);
-            }
-
-            if (branches.Any(b => !b.IsRemote && string.Equals(b.Name, newName.Value, StringComparison.OrdinalIgnoreCase)))
-            {
-                return GitErrors.BranchExists(newName.Value);
-            }
-
-            branch = newName.Value;
-        }
-        else if (BranchContext.Local(branches, request.Branch) is { } existing)
-        {
-            branch = existing.Name;
-        }
-        else
-        {
-            return GitErrors.BranchNotFound(request.Branch?.Trim() ?? string.Empty);
+            return branch.Error!;
         }
 
         var folder = Path.Combine(request.ParentFolder, name!);
-        var added = await git.AddWorktreeAsync(root.Value, folder, branch, request.CreateBranch, cancellationToken);
+        var added = await git.AddWorktreeAsync(root.Value, folder, branch.Value, request.CreateBranch, cancellationToken);
         if (added.IsFailure)
         {
             return added.Error!;
@@ -117,15 +98,35 @@ public sealed class CreateWorktree(
         }
 
         // A branch is checked out in one worktree at most, so it names the new one.
-        if (worktrees.Value.FirstOrDefault(w => w.Branch == branch) is not { } created)
+        if (worktrees.Value.FirstOrDefault(w => w.Branch == branch.Value) is not { } created)
         {
-            return GitErrors.CommandFailed("worktree add", $"The new worktree for '{branch}' is not in git's list of worktrees.");
+            return GitErrors.CommandFailed("worktree add", $"The new worktree for '{branch.Value}' is not in git's list of worktrees.");
         }
 
         var warning = repository.FolderExists(created.WorkspaceFolder)
             ? await CopyLocalDataAsync(root.Value, created.WorkspaceFolder, cancellationToken)
-            : $"'{branch}' has no workspace folder at '{created.WorkspaceFolder}', so there is nothing to open in the new worktree.";
+            : $"'{branch.Value}' has no workspace folder at '{created.WorkspaceFolder}', so there is nothing to open in the new worktree.";
         return new CreateWorktreeResult(created, worktrees.Value, warning);
+    }
+
+    /// <summary>The branch to check out: a new one to create, or an existing local one.</summary>
+    private static Result<string> ChooseBranch(CreateWorktreeRequest request, IReadOnlyList<GitBranch> branches)
+    {
+        if (!request.CreateBranch)
+        {
+            return BranchContext.Local(branches, request.Branch) is { } existing
+                ? existing.Name
+                : GitErrors.BranchNotFound(request.Branch?.Trim() ?? string.Empty);
+        }
+
+        if (!BranchName.TryCreate(request.Branch, out var newName, out var branchError))
+        {
+            return GitErrors.InvalidBranchName(branchError);
+        }
+
+        return branches.Any(b => !b.IsRemote && string.Equals(b.Name, newName.Value, StringComparison.OrdinalIgnoreCase))
+            ? GitErrors.BranchExists(newName.Value)
+            : newName.Value;
     }
 
     /// <summary>Copies what requests need that git doesn't carry; returns what could not be copied, if anything.</summary>

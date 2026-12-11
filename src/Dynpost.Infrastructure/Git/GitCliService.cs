@@ -362,8 +362,6 @@ public sealed class GitCliService : IGitService
     /// </summary>
     internal static IReadOnlyList<GitBranch> ParseBranches(string output, IReadOnlyList<string> remotes)
     {
-        const string Heads = "refs/heads/";
-        const string Remotes = "refs/remotes/";
         var local = new List<GitBranch>();
         var remote = new List<GitBranch>();
         foreach (var line in output.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -374,36 +372,49 @@ public sealed class GitCliService : IGitService
                 continue;
             }
 
-            DateTimeOffset? date = DateTimeOffset.TryParse(fields[4], CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
-                ? parsed
-                : null;
-            if (fields[0].StartsWith(Heads, StringComparison.Ordinal))
+            if (ParseBranch(fields, remotes) is not { } branch)
             {
-                local.Add(new GitBranch(
-                    fields[0][Heads.Length..],
-                    null,
-                    fields[3] == "*",
-                    fields[2].Length > 0 ? fields[2] : null,
-                    fields[1],
-                    date,
-                    fields[6]));
+                continue;
             }
-            else if (fields[0].StartsWith(Remotes, StringComparison.Ordinal))
-            {
-                var name = fields[0][Remotes.Length..];
-                // Remote names can contain slashes: the longest remote the name starts with owns it.
-                var owner = remotes
-                    .Where(r => name.StartsWith(r + "/", StringComparison.Ordinal))
-                    .MaxBy(r => r.Length)
-                    ?? (name.Contains('/') ? name[..name.IndexOf('/')] : null);
-                if (owner is not null)
-                {
-                    remote.Add(new GitBranch(name, owner, false, null, fields[1], date, fields[6]));
-                }
-            }
+
+            (branch.IsRemote ? remote : local).Add(branch);
         }
 
         return [.. local.OrderBy(b => b.Name, StringComparer.Ordinal), .. remote.OrderBy(b => b.Name, StringComparer.Ordinal)];
+    }
+
+    /// <summary>A branch from the fields of its ref; <c>null</c> for a ref that isn't a branch or whose remote is unknown.</summary>
+    private static GitBranch? ParseBranch(string[] fields, IReadOnlyList<string> remotes)
+    {
+        const string Heads = "refs/heads/";
+        const string Remotes = "refs/remotes/";
+        DateTimeOffset? date = DateTimeOffset.TryParse(fields[4], CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : null;
+        if (fields[0].StartsWith(Heads, StringComparison.Ordinal))
+        {
+            return new GitBranch(
+                fields[0][Heads.Length..],
+                null,
+                fields[3] == "*",
+                fields[2].Length > 0 ? fields[2] : null,
+                fields[1],
+                date,
+                fields[6]);
+        }
+
+        if (!fields[0].StartsWith(Remotes, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var name = fields[0][Remotes.Length..];
+        // Remote names can contain slashes: the longest remote the name starts with owns it.
+        var owner = remotes
+            .Where(r => name.StartsWith(r + "/", StringComparison.Ordinal))
+            .MaxBy(r => r.Length)
+            ?? (name.Contains('/') ? name[..name.IndexOf('/')] : null);
+        return owner is null ? null : new GitBranch(name, owner, false, null, fields[1], date, fields[6]);
     }
 
     public async Task<Result<Unit>> SwitchBranchAsync(string workspacePath, string branch, CancellationToken cancellationToken = default)
@@ -563,29 +574,8 @@ public sealed class GitCliService : IGitService
         string? match = null;
         foreach (var spec in specs.Where(s => !s.StartsWith('^')))
         {
-            var colon = spec.IndexOf(':');
-            if (colon < 0)
-            {
-                continue;
-            }
-
-            var source = spec[..colon].TrimStart('+');
-            var destination = spec[(colon + 1)..];
-            string? candidate;
-            if (!destination.Contains('*'))
-            {
-                candidate = destination == trackingRef && !source.Contains('*') ? source : null;
-            }
-            else
-            {
-                candidate = MatchGlob(destination, trackingRef) is { } part && source.Count(c => c == '*') == 1
-                    ? source.Replace("*", part)
-                    : null;
-            }
-
             // A negative refspec means the candidate isn't fetched, so it isn't where the ref comes from.
-            if (candidate is null
-                || exclusions.Any(p => p.Contains('*') ? MatchGlob(p, candidate) is not null : p == candidate))
+            if (Candidate(spec, trackingRef) is not { } candidate || IsExcluded(candidate, exclusions))
             {
                 continue;
             }
@@ -600,6 +590,30 @@ public sealed class GitCliService : IGitService
 
         return match is not null && match.StartsWith("refs/heads/", StringComparison.Ordinal) ? match : null;
     }
+
+    /// <summary>The source ref a fetch refspec maps <paramref name="trackingRef"/> from, or <c>null</c>.</summary>
+    private static string? Candidate(string spec, string trackingRef)
+    {
+        var colon = spec.IndexOf(':');
+        if (colon < 0)
+        {
+            return null;
+        }
+
+        var source = spec[..colon].TrimStart('+');
+        var destination = spec[(colon + 1)..];
+        if (!destination.Contains('*'))
+        {
+            return destination == trackingRef && !source.Contains('*') ? source : null;
+        }
+
+        return MatchGlob(destination, trackingRef) is { } part && source.Count(c => c == '*') == 1
+            ? source.Replace("*", part)
+            : null;
+    }
+
+    private static bool IsExcluded(string candidate, IReadOnlyList<string> exclusions) =>
+        exclusions.Any(pattern => pattern.Contains('*') ? MatchGlob(pattern, candidate) is not null : pattern == candidate);
 
     /// <summary>What the single <c>*</c> of <paramref name="pattern"/> matches in <paramref name="value"/>, or <c>null</c>.</summary>
     private static string? MatchGlob(string pattern, string value)
@@ -673,26 +687,7 @@ public sealed class GitCliService : IGitService
 
         if (!merge.Value.Succeeded)
         {
-            // Paths relative to the repository root, the whole repository.
-            var conflicts = await RunAsync(workspacePath, ["diff", "--name-only", "--diff-filter=U", "-z"], cancellationToken);
-            if (conflicts.IsFailure)
-            {
-                return conflicts.Error!;
-            }
-
-            if (conflicts.Value.Succeeded && conflicts.Value.StandardOutput.Length > 0)
-            {
-                var outside = conflicts.Value.StandardOutput
-                    .Split('\0', StringSplitOptions.RemoveEmptyEntries)
-                    .Where(path => !path.StartsWith(prefix.Value, StringComparison.Ordinal))
-                    .ToList();
-                return new BranchMergeResult(MergeOutcome.Conflicted, outside);
-            }
-
-            var details = Details(merge.Value);
-            return details.Contains("refusing to merge unrelated histories", StringComparison.OrdinalIgnoreCase)
-                ? GitErrors.UnrelatedBranchHistories(branch.Name)
-                : GitFailure.Classify("merge", details);
+            return await MergeFailureAsync(workspacePath, prefix.Value, branch, merge.Value, cancellationToken);
         }
 
         var headAfter = await GetHeadAsync(workspacePath, cancellationToken);
@@ -702,6 +697,36 @@ public sealed class GitCliService : IGitService
         }
 
         return BranchMergeResult.Of(headAfter.Value == headBefore.Value ? MergeOutcome.UpToDate : MergeOutcome.Merged);
+    }
+
+    /// <summary>A failed merge: its conflicts outside the workspace when it conflicted, else the error.</summary>
+    private async Task<Result<BranchMergeResult>> MergeFailureAsync(
+        string workspacePath,
+        string prefix,
+        GitBranch branch,
+        GitCommandResult merge,
+        CancellationToken cancellationToken)
+    {
+        // Paths relative to the repository root, the whole repository.
+        var conflicts = await RunAsync(workspacePath, ["diff", "--name-only", "--diff-filter=U", "-z"], cancellationToken);
+        if (conflicts.IsFailure)
+        {
+            return conflicts.Error!;
+        }
+
+        if (conflicts.Value.Succeeded && conflicts.Value.StandardOutput.Length > 0)
+        {
+            var outside = conflicts.Value.StandardOutput
+                .Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Where(path => !path.StartsWith(prefix, StringComparison.Ordinal))
+                .ToList();
+            return new BranchMergeResult(MergeOutcome.Conflicted, outside);
+        }
+
+        var details = Details(merge);
+        return details.Contains("refusing to merge unrelated histories", StringComparison.OrdinalIgnoreCase)
+            ? GitErrors.UnrelatedBranchHistories(branch.Name)
+            : GitFailure.Classify("merge", details);
     }
 
     /// <summary>
@@ -831,11 +856,7 @@ public sealed class GitCliService : IGitService
     /// </summary>
     internal static (string? Branch, string Message) ParseStashSubject(string subject)
     {
-        var rest = subject.StartsWith("WIP on ", StringComparison.Ordinal)
-            ? subject["WIP on ".Length..]
-            : subject.StartsWith("On ", StringComparison.Ordinal)
-                ? subject["On ".Length..]
-                : null;
+        var rest = StashSubjectRest(subject);
         var colon = rest?.IndexOf(": ", StringComparison.Ordinal) ?? -1;
         if (rest is null || colon < 0)
         {
@@ -844,6 +865,17 @@ public sealed class GitCliService : IGitService
 
         var branch = rest[..colon];
         return (branch == "(no branch)" ? null : branch, rest[(colon + 2)..]);
+    }
+
+    /// <summary>A stash subject without its <c>WIP on </c> or <c>On </c>; <c>null</c> when it has neither.</summary>
+    private static string? StashSubjectRest(string subject)
+    {
+        if (subject.StartsWith("WIP on ", StringComparison.Ordinal))
+        {
+            return subject["WIP on ".Length..];
+        }
+
+        return subject.StartsWith("On ", StringComparison.Ordinal) ? subject["On ".Length..] : null;
     }
 
     public async Task<Result<Unit>> StashAsync(string workspacePath, string? message, CancellationToken cancellationToken = default)
@@ -1020,36 +1052,53 @@ public sealed class GitCliService : IGitService
 
             var record = fields;
             fields = [];
-            var isMain = first;
-            first = false;
-            string? Value(string key) =>
-                record.FirstOrDefault(f => f == key || f.StartsWith(key + " ", StringComparison.Ordinal)) is { } found
-                    ? found.Length > key.Length ? found[(key.Length + 1)..] : string.Empty
-                    : null;
-
-            if (Value("worktree") is not { Length: > 0 } path || Value("bare") is not null)
+            if (ParseWorktree(record, first, currentTop, prefix) is { } worktree)
             {
-                continue;
+                worktrees.Add(worktree);
             }
 
-            var branch = Value("branch") is { } reference && reference.StartsWith("refs/heads/", StringComparison.Ordinal)
-                ? reference["refs/heads/".Length..]
-                : null;
-            var workspaceFolder = prefix.Length == 0
-                ? path
-                : System.IO.Path.Combine(path, prefix.TrimEnd('/').Replace('/', System.IO.Path.DirectorySeparatorChar));
-            worktrees.Add(new GitWorktree(
-                path,
-                workspaceFolder,
-                branch,
-                Value("HEAD") ?? string.Empty,
-                isMain,
-                SamePath(path, currentTop),
-                Value("locked") is not null,
-                Value("prunable") is not null));
+            first = false;
         }
 
         return worktrees;
+    }
+
+    /// <summary>A worktree from its record's fields; <c>null</c> for a bare repository or a record without a folder.</summary>
+    private static GitWorktree? ParseWorktree(List<string> record, bool isMain, string currentTop, string prefix)
+    {
+        string? Value(string key) => WorktreeField(record, key);
+
+        if (Value("worktree") is not { Length: > 0 } path || Value("bare") is not null)
+        {
+            return null;
+        }
+
+        var branch = Value("branch") is { } reference && reference.StartsWith("refs/heads/", StringComparison.Ordinal)
+            ? reference["refs/heads/".Length..]
+            : null;
+        var workspaceFolder = prefix.Length == 0
+            ? path
+            : System.IO.Path.Combine(path, prefix.TrimEnd('/').Replace('/', System.IO.Path.DirectorySeparatorChar));
+        return new GitWorktree(
+            path,
+            workspaceFolder,
+            branch,
+            Value("HEAD") ?? string.Empty,
+            isMain,
+            SamePath(path, currentTop),
+            Value("locked") is not null,
+            Value("prunable") is not null);
+    }
+
+    /// <summary>The value of a <c>key value</c> field (empty for a bare <c>key</c>), or <c>null</c> when the record lacks it.</summary>
+    private static string? WorktreeField(List<string> record, string key)
+    {
+        if (record.FirstOrDefault(f => f == key || f.StartsWith(key + " ", StringComparison.Ordinal)) is not { } found)
+        {
+            return null;
+        }
+
+        return found.Length > key.Length ? found[(key.Length + 1)..] : string.Empty;
     }
 
     /// <summary>Compares two folders git reported, which may differ in separators or a trailing one.</summary>
@@ -1461,6 +1510,31 @@ public sealed class GitCliService : IGitService
     private static Result<Unit> Done(Result<GitCommandResult> result) =>
         result.IsFailure ? Result<Unit>.Failure(result.Error!) : Result<Unit>.Success(Unit.Value);
 
+    /// <summary>Stages the files of the pathspecs (none to stage when they only exclude the local folder).</summary>
+    private async Task<Result<Unit>> StageAsync(string workspacePath, List<string> pathspecs, CancellationToken cancellationToken)
+    {
+        if (!pathspecs.Any(p => p != ExcludeLocalFolder))
+        {
+            return Unit.Value;
+        }
+
+        // git add refuses any pathspec that names an ignored path, the exclusion included, so it is
+        // only passed when it is needed: when the folder is not git-ignored already.
+        var ignored = await IsLocalFolderIgnoredAsync(workspacePath, cancellationToken);
+        if (ignored.IsFailure)
+        {
+            return ignored.Error!;
+        }
+
+        var addPathspecs = ignored.Value ? pathspecs.Where(p => p != ExcludeLocalFolder).ToList() : pathspecs;
+        var add = await RunCheckedAsync(workspacePath, "add", ["add", "--all", "--", .. addPathspecs], cancellationToken);
+        return add.IsFailure ? add.Error! : Unit.Value;
+    }
+
+    /// <summary>What a commit that isn't a merge commits: the selected paths, or everything.</summary>
+    private static List<string> SelectedPathspecs(IReadOnlyList<string>? paths, List<string> pathspecs) =>
+        paths is null ? pathspecs : [.. paths.Select(p => ":(literal)" + p), ExcludeLocalFolder];
+
     /// <summary>Defense in depth: a workspace-relative path that can't leave the workspace.</summary>
     private static bool IsSafeRelativePath(string path) =>
         !string.IsNullOrWhiteSpace(path)
@@ -1508,46 +1582,21 @@ public sealed class GitCliService : IGitService
             ? [".", ExcludeLocalFolder]
             : [.. paths.Where(p => !removals.Contains(p, StringComparer.Ordinal)).Select(p => ":(literal)" + p), ExcludeLocalFolder];
 
-        // git add refuses any pathspec that names an ignored path, the exclusion included, so it is
-        // only passed when it is needed: when the folder is not git-ignored already.
-        var ignored = await IsLocalFolderIgnoredAsync(workspacePath, cancellationToken);
-        if (ignored.IsFailure)
+        var staged = await StageAsync(workspacePath, pathspecs, cancellationToken);
+        if (staged.IsFailure)
         {
-            return ignored.Error!;
+            return staged.Error!;
         }
 
-        var addPathspecs = ignored.Value ? pathspecs.Where(p => p != ExcludeLocalFolder).ToList() : pathspecs;
-        var hasFiles = pathspecs.Any(p => p != ExcludeLocalFolder);
-        if (hasFiles)
+        // A merge commit must include the whole index (where removals are already staged).
+        // Otherwise only the selected paths are committed, leaving anything else the user staged
+        // untouched. The removals are named too: their deletion is already staged.
+        var committed = merging.Value
+            ? (await RunCheckedAsync(workspacePath, "commit", ["commit", "--message", message.Value], cancellationToken)).Map(_ => Unit.Value)
+            : await CommitStagedAsync(workspacePath, message, SelectedPathspecs(paths, pathspecs), cancellationToken);
+        if (committed.IsFailure)
         {
-            var add = await RunCheckedAsync(workspacePath, "add", ["add", "--all", "--", .. addPathspecs], cancellationToken);
-            if (add.IsFailure)
-            {
-                return add.Error!;
-            }
-        }
-
-        if (merging.Value)
-        {
-            // A merge commit must include the whole index (where removals are already staged).
-            var commit = await RunCheckedAsync(workspacePath, "commit", ["commit", "--message", message.Value], cancellationToken);
-            if (commit.IsFailure)
-            {
-                return commit.Error!;
-            }
-        }
-        else
-        {
-            // Only the selected paths, leaving anything else the user staged untouched. The
-            // removals are named too: their deletion is already staged.
-            List<string> selected = paths is null
-                ? pathspecs
-                : [.. paths.Select(p => ":(literal)" + p), ExcludeLocalFolder];
-            var committed = await CommitStagedAsync(workspacePath, message, selected, cancellationToken);
-            if (committed.IsFailure)
-            {
-                return committed.Error!;
-            }
+            return committed.Error!;
         }
 
         var head = await RunCheckedAsync(workspacePath, "rev-parse", ["rev-parse", "HEAD"], cancellationToken);
@@ -1888,38 +1937,41 @@ public sealed class GitCliService : IGitService
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
-        if (added.Count > 0)
+        var removed = await RunForPathsAsync(workspacePath, "rm", ["rm", "--quiet", "--force"], added, cancellationToken);
+        if (removed.IsFailure)
         {
-            var remove = await RunCheckedAsync(workspacePath, "rm", ["rm", "--quiet", "--force", "--", .. added], cancellationToken);
-            if (remove.IsFailure)
-            {
-                return remove.Error!;
-            }
+            return removed;
         }
 
-        if (restored.Count > 0)
+        var restoredFiles = await RunForPathsAsync(
+            workspacePath,
+            "restore",
+            ["restore", "--source=HEAD", "--staged", "--worktree"],
+            restored,
+            cancellationToken);
+        if (restoredFiles.IsFailure)
         {
-            var restore = await RunCheckedAsync(
-                workspacePath,
-                "restore",
-                ["restore", "--source=HEAD", "--staged", "--worktree", "--", .. restored],
-                cancellationToken);
-            if (restore.IsFailure)
-            {
-                return restore.Error!;
-            }
+            return restoredFiles;
         }
 
-        if (untracked.Count > 0)
+        return await RunForPathsAsync(workspacePath, "clean", ["clean", "--force", "--quiet", "-d", "-x"], untracked, cancellationToken);
+    }
+
+    /// <summary>Runs a git command on the paths, unless there are none.</summary>
+    private async Task<Result<Unit>> RunForPathsAsync(
+        string workspacePath,
+        string name,
+        IReadOnlyList<string> command,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken)
+    {
+        if (paths.Count == 0)
         {
-            var clean = await RunCheckedAsync(workspacePath, "clean", ["clean", "--force", "--quiet", "-d", "-x", "--", .. untracked], cancellationToken);
-            if (clean.IsFailure)
-            {
-                return clean.Error!;
-            }
+            return Unit.Value;
         }
 
-        return Unit.Value;
+        var run = await RunCheckedAsync(workspacePath, name, [.. command, "--", .. paths], cancellationToken);
+        return run.IsFailure ? run.Error! : Unit.Value;
     }
 
     public async Task<Result<PullOutcome>> PullAsync(

@@ -183,8 +183,8 @@ public class BranchUseCasesTests
 
         Received.InOrder(() =>
         {
-            _git.DeleteBranchAsync(WorkspacePath, "feature", false, Arg.Any<CancellationToken>());
-            _git.DeleteBranchAsync(WorkspacePath, "feature", true, Arg.Any<CancellationToken>());
+            _ = _git.DeleteBranchAsync(WorkspacePath, "feature", false, Arg.Any<CancellationToken>());
+            _ = _git.DeleteBranchAsync(WorkspacePath, "feature", true, Arg.Any<CancellationToken>());
         });
     }
 
@@ -280,8 +280,8 @@ public class BranchUseCasesTests
 
         Received.InOrder(() =>
         {
-            _git.MergeBranchAsync(WorkspacePath, RemoteTopic, Arg.Any<CancellationToken>());
-            _git.MergeBranchAsync(WorkspacePath, localNamedLikeRemote, Arg.Any<CancellationToken>());
+            _ = _git.MergeBranchAsync(WorkspacePath, RemoteTopic, Arg.Any<CancellationToken>());
+            _ = _git.MergeBranchAsync(WorkspacePath, localNamedLikeRemote, Arg.Any<CancellationToken>());
         });
     }
 

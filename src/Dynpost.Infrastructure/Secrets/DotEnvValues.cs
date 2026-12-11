@@ -80,36 +80,7 @@ public sealed class DotEnvValues(IAppSettingsStore settings) : IDotEnvValues
 
             var name = line[..equals].Trim();
             var raw = line[(equals + 1)..].TrimStart();
-            string value;
-            if (raw.StartsWith('"'))
-            {
-                // A double-quoted value may go on over several lines.
-                var builder = new StringBuilder();
-                var rest = raw[1..];
-                while (true)
-                {
-                    var closed = AppendDoubleQuoted(rest, builder);
-                    if (closed || i + 1 >= lines.Length)
-                    {
-                        break;
-                    }
-
-                    builder.Append('\n');
-                    rest = lines[++i];
-                }
-
-                value = builder.ToString();
-            }
-            else if (raw.StartsWith('\''))
-            {
-                var end = raw.IndexOf('\'', 1);
-                value = end < 0 ? raw[1..] : raw[1..end];
-            }
-            else
-            {
-                var comment = raw.IndexOf(" #", StringComparison.Ordinal);
-                value = (comment < 0 ? raw : raw[..comment]).TrimEnd();
-            }
+            var value = raw.StartsWith('"') ? DoubleQuotedValue(raw, lines, ref i) : UnquotedValue(raw);
 
             if (name.Length > 0 && !name.Any(char.IsWhiteSpace))
             {
@@ -118,6 +89,33 @@ public sealed class DotEnvValues(IAppSettingsStore settings) : IDotEnvValues
         }
 
         return values;
+    }
+
+    /// <summary>A double-quoted value, which may go on over several lines (<paramref name="i"/> moves to its last).</summary>
+    private static string DoubleQuotedValue(string raw, string[] lines, ref int i)
+    {
+        var builder = new StringBuilder();
+        var rest = raw[1..];
+        while (!AppendDoubleQuoted(rest, builder) && i + 1 < lines.Length)
+        {
+            builder.Append('\n');
+            rest = lines[++i];
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>A single-quoted value, taken as written, or a plain one, up to a comment.</summary>
+    private static string UnquotedValue(string raw)
+    {
+        if (raw.StartsWith('\''))
+        {
+            var end = raw.IndexOf('\'', 1);
+            return end < 0 ? raw[1..] : raw[1..end];
+        }
+
+        var comment = raw.IndexOf(" #", StringComparison.Ordinal);
+        return (comment < 0 ? raw : raw[..comment]).TrimEnd();
     }
 
     /// <summary>Appends a double-quoted value's text up to its closing quote; returns whether it was found.</summary>

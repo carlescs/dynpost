@@ -282,24 +282,31 @@ public sealed class MigrateWorkspaceLayout(
 
             var inArea = WorkspaceLayout.IsAreaFolder(WorkspaceLayout.RequestsRoot, folder)
                 || WorkspaceLayout.IsAreaFolder(WorkspaceLayout.PlansRoot, folder);
-            if (!inArea)
+            if (!inArea && !Recreate(root, folder, FolderTarget(folder, requestSources, planSources)))
             {
-                var target = FolderTarget(folder, requestSources, planSources);
-                if (!repository.CreateFolder(root, target).IsSuccess)
-                {
-                    continue;
-                }
-
-                var gitKeep = folder.Combine(GitKeep);
-                var targetKeep = target.Combine(GitKeep);
-                if (repository.FileExists(root, gitKeep) && !repository.EntryExists(root, targetKeep))
-                {
-                    repository.MoveFile(root, gitKeep, targetKeep);
-                }
+                continue;
             }
 
             repository.DeleteFolder(root, folder);
         }
+    }
+
+    /// <summary>Creates the old folder's new place, moving its <c>.gitkeep</c>; false when it can't be created.</summary>
+    private bool Recreate(string root, WorkspacePath folder, WorkspacePath target)
+    {
+        if (!repository.CreateFolder(root, target).IsSuccess)
+        {
+            return false;
+        }
+
+        var gitKeep = folder.Combine(GitKeep);
+        var targetKeep = target.Combine(GitKeep);
+        if (repository.FileExists(root, gitKeep) && !repository.EntryExists(root, targetKeep))
+        {
+            repository.MoveFile(root, gitKeep, targetKeep);
+        }
+
+        return true;
     }
 
     /// <summary>

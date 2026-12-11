@@ -29,8 +29,16 @@ public sealed class SystemFileManager : IFileManager
         }
     }
 
-    private static string Command =>
-        OperatingSystem.IsWindows() ? "explorer.exe"
-        : OperatingSystem.IsMacOS() ? "open"
-        : "xdg-open";
+    private static string Command
+    {
+        get
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return "explorer.exe";
+            }
+
+            return OperatingSystem.IsMacOS() ? "open" : "xdg-open";
+        }
+    }
 }

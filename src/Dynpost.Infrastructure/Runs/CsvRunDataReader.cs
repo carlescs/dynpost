@@ -89,20 +89,7 @@ public sealed class CsvRunDataReader : IRunDataReader
             var c = text[i];
             if (quoted)
             {
-                if (c == '"' && i + 1 < text.Length && text[i + 1] == '"')
-                {
-                    field.Append('"');
-                    i++;
-                }
-                else if (c == '"')
-                {
-                    quoted = false;
-                }
-                else
-                {
-                    field.Append(c);
-                }
-
+                quoted = ReadQuoted(text, ref i, field);
                 continue;
             }
 
@@ -149,5 +136,27 @@ public sealed class CsvRunDataReader : IRunDataReader
             field.Clear();
             any = false;
         }
+    }
+
+    /// <summary>
+    /// Reads the character at <paramref name="i"/> of a quoted field (<c>""</c> is a quote);
+    /// false when it ends the field.
+    /// </summary>
+    private static bool ReadQuoted(string text, ref int i, StringBuilder field)
+    {
+        if (text[i] != '"')
+        {
+            field.Append(text[i]);
+            return true;
+        }
+
+        if (i + 1 < text.Length && text[i + 1] == '"')
+        {
+            field.Append('"');
+            i++;
+            return true;
+        }
+
+        return false;
     }
 }

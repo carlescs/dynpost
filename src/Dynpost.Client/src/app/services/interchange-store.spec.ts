@@ -4,6 +4,7 @@ import { WorkspaceDto } from '../models/messages';
 import { Bridge } from './bridge';
 import { InterchangeStore } from './interchange-store';
 import { WorkspaceStore } from './workspace-store';
+import { answer, BridgeHandlers } from '../testing/bridge-handlers';
 
 const workspace = { name: 'api', root: '/home/me/api', nodes: [] } as unknown as WorkspaceDto;
 
@@ -12,12 +13,10 @@ describe('InterchangeStore cURL', () => {
   let store: InterchangeStore;
   let workspaceStore: WorkspaceStore;
 
-  function respond(handlers: Record<string, (payload: any) => unknown>): void {
-    send.mockImplementation(async (type: string, payload: unknown) => {
-      const handler = handlers[type];
-      if (!handler) throw new Error(`Unexpected message ${type}`);
-      return handler(payload);
-    });
+  function respond(handlers: BridgeHandlers): void {
+    send.mockImplementation(async (type: string, payload: unknown) =>
+      answer(handlers, type, payload),
+    );
   }
 
   beforeEach(async () => {

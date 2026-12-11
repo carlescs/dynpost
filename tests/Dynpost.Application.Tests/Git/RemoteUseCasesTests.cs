@@ -82,8 +82,8 @@ public class RemoteUseCasesTests
         Assert.True(result.IsSuccess, result.Error?.Message);
         Received.InOrder(() =>
         {
-            _git.RenameRemoteAsync(WorkspacePath, "origin", Arg.Is<RemoteName>(n => n.Value == "upstream"), Arg.Any<CancellationToken>());
-            _git.SetRemoteUrlAsync(WorkspacePath, "upstream", Arg.Is<RemoteUrl>(u => u.Value == "https://new"), Arg.Any<CancellationToken>());
+            _ = _git.RenameRemoteAsync(WorkspacePath, "origin", Arg.Is<RemoteName>(n => n.Value == "upstream"), Arg.Any<CancellationToken>());
+            _ = _git.SetRemoteUrlAsync(WorkspacePath, "upstream", Arg.Is<RemoteUrl>(u => u.Value == "https://new"), Arg.Any<CancellationToken>());
         });
     }
 

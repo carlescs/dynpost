@@ -5,7 +5,7 @@ using NSubstitute;
 
 namespace Dynpost.Application.Tests.Git;
 
-public class WatchWorkingTreeTests
+public sealed class WatchWorkingTreeTests : IDisposable
 {
     private readonly IWorkingTreeWatcher _watcher = Substitute.For<IWorkingTreeWatcher>();
     private readonly CurrentWorkspace _workspace = new();
@@ -13,7 +13,12 @@ public class WatchWorkingTreeTests
     private readonly IGitService _git = Substitute.For<IGitService>();
     private readonly LowerCaseSystemFolders _lowerCase;
 
+    /// <summary>The watch <see cref="Watching"/> started, stopped when the test ends.</summary>
+    private WatchWorkingTree? _watching;
+
     public WatchWorkingTreeTests() => _lowerCase = new LowerCaseSystemFolders(_layout, _git);
+
+    public void Dispose() => _watching?.Dispose();
 
     [Fact]
     public void WithoutAWorkspace_WatchesNothingUntilOneIsOpened()
@@ -51,7 +56,7 @@ public class WatchWorkingTreeTests
         _layout.DidNotReceiveWithAnyArgs().FindMiscasedSystemFolders(default!);
 
         report(new WorkingTreeChange(["Requests/health.yaml"]));
-        _git.Received(1).MoveTrackedFolderAsync("/work/api", "Requests", "requests", Arg.Any<CancellationToken>());
+        _ = _git.Received(1).MoveTrackedFolderAsync("/work/api", "Requests", "requests", Arg.Any<CancellationToken>());
 
         report(new WorkingTreeChange(null));
         _layout.Received(2).FindMiscasedSystemFolders("/work/api");
@@ -156,8 +161,8 @@ public class WatchWorkingTreeTests
         _watcher.Watch(root, Arg.Do<Action<WorkingTreeChange>>(a => reported = a)).Returns(Substitute.For<IDisposable>());
         var gitChanges = new List<int>();
         var fileChanges = new List<IReadOnlyList<string>?>();
-        var watch = new WatchWorkingTree(_workspace, _watcher, _lowerCase);
-        watch.Start(() => gitChanges.Add(gitChanges.Count), paths => fileChanges.Add(paths));
+        _watching = new WatchWorkingTree(_workspace, _watcher, _lowerCase);
+        _watching.Start(() => gitChanges.Add(gitChanges.Count), paths => fileChanges.Add(paths));
         git = gitChanges;
         files = fileChanges;
         return reported!;

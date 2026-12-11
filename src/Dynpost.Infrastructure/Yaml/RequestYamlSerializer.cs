@@ -34,30 +34,7 @@ public static class RequestYamlSerializer
 
         if (request.Body.Type != BodyType.None)
         {
-            writer.Mapping("body", body =>
-            {
-                body.Scalar("type", RequestMapper.BodyTypeName(request.Body.Type));
-                if (request.Body.Type == BodyType.Graphql)
-                {
-                    if (request.Body.Content.Length > 0)
-                    {
-                        body.Scalar("query", request.Body.Content);
-                    }
-
-                    if (request.Body.Variables.Length > 0)
-                    {
-                        body.Scalar("variables", request.Body.Variables);
-                    }
-                }
-                else if (request.Body.Fields is { Count: > 0 } fields)
-                {
-                    body.MappingSequence("fields", fields, WriteField);
-                }
-                else if (request.Body.Content.Length > 0)
-                {
-                    body.Scalar("content", request.Body.Content);
-                }
-            });
+            writer.Mapping("body", body => WriteBody(body, request.Body));
         }
 
         WriteSettings(writer, request.Settings);
@@ -79,6 +56,31 @@ public static class RequestYamlSerializer
         }
 
         return writer.ToString();
+    }
+
+    private static void WriteBody(YamlWriter writer, RequestBody body)
+    {
+        writer.Scalar("type", RequestMapper.BodyTypeName(body.Type));
+        if (body.Type == BodyType.Graphql)
+        {
+            if (body.Content.Length > 0)
+            {
+                writer.Scalar("query", body.Content);
+            }
+
+            if (body.Variables.Length > 0)
+            {
+                writer.Scalar("variables", body.Variables);
+            }
+        }
+        else if (body.Fields is { Count: > 0 } fields)
+        {
+            writer.MappingSequence("fields", fields, WriteField);
+        }
+        else if (body.Content.Length > 0)
+        {
+            writer.Scalar("content", body.Content);
+        }
     }
 
     /// <summary>Writes the defaults of a folder (<c>_folder.yaml</c>): <c>headers</c>, <c>auth</c>, then <c>variables</c>.</summary>

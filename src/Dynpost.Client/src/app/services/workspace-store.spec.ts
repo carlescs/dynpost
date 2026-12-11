@@ -5,6 +5,7 @@ import { RequestDto, WorkspaceDto } from '../models/messages';
 import { Bridge, BridgeError } from './bridge';
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, WorkspaceStore } from './workspace-store';
 import { Dialogs } from './dialogs';
+import { answer, BridgeHandlers } from '../testing/bridge-handlers';
 
 const workspace: WorkspaceDto = {
   name: 'api',
@@ -47,12 +48,10 @@ describe('WorkspaceStore', () => {
   });
 
   /** Answers bridge messages by type. */
-  function respond(handlers: Record<string, (payload: any) => unknown>): void {
-    send.mockImplementation(async (type: string, payload: unknown) => {
-      const handler = handlers[type];
-      if (!handler) throw new Error(`Unexpected message ${type}`);
-      return handler(payload);
-    });
+  function respond(handlers: BridgeHandlers): void {
+    send.mockImplementation(async (type: string, payload: unknown) =>
+      answer(handlers, type, payload),
+    );
   }
 
   it('restores the last workspace', async () => {

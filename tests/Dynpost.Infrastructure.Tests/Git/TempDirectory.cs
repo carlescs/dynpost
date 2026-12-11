@@ -29,6 +29,7 @@ internal sealed class TempDirectory : IDisposable
         }
         catch (UnauthorizedAccessException)
         {
+            // Best effort, as above: a file still held open must not fail the test.
         }
     }
 }

@@ -45,11 +45,20 @@ internal abstract class TrayIcon
     public abstract void ShowWindow(PhotinoWindow window);
 
     /// <summary>The tray for the platform the app runs on, or <see langword="null"/> where it has none.</summary>
-    public static TrayIcon? ForCurrentPlatform() =>
-        OperatingSystem.IsWindows() ? new Win32Tray()
-        : OperatingSystem.IsLinux() ? new GtkTray()
-        : OperatingSystem.IsMacOS() ? new CocoaTray()
-        : null;
+    public static TrayIcon? ForCurrentPlatform()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new Win32Tray();
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            return new GtkTray();
+        }
+
+        return OperatingSystem.IsMacOS() ? new CocoaTray() : null;
+    }
 
     /// <summary>The app's icon for the tray: an .ico on Windows, a PNG elsewhere.</summary>
     protected static string IconPath(string extension) =>
