@@ -176,47 +176,61 @@ public sealed class FileSystemWorkspaceRepository : IWorkspaceRepository
 
     public Result<FolderContents> ReadFolderContents(string root, WorkspacePath path)
     {
-        var files = new List<WorkspacePath>();
-        var folders = new List<WorkspacePath>();
-        var links = new List<WorkspacePath>();
-        var unsupported = new List<string>();
-
+        var collector = new FolderCollector(root, path);
         try
         {
-            Collect(path);
+            collector.Collect(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return IoError($"Could not read '{path}': {ex.Message}");
         }
 
-        return new FolderContents(files, folders, links, unsupported);
+        return new FolderContents(collector.Files, collector.Folders, collector.Links, collector.Unsupported);
+    }
 
-        void Collect(WorkspacePath folder)
+    /// <summary>Lists everything under a folder, at any depth, without following links.</summary>
+    private sealed class FolderCollector(string root, WorkspacePath top)
+    {
+        public List<WorkspacePath> Files { get; } = [];
+
+        public List<WorkspacePath> Folders { get; } = [];
+
+        public List<WorkspacePath> Links { get; } = [];
+
+        /// <summary>Names (relative to the top folder) that aren't valid workspace paths.</summary>
+        public List<string> Unsupported { get; } = [];
+
+        public void Collect(WorkspacePath folder)
         {
             foreach (var info in new DirectoryInfo(FullPath(root, folder)).EnumerateFileSystemInfos())
             {
-                if (!WorkspacePath.TryParse(info.Name, out var parsed) || parsed.Value != info.Name)
-                {
-                    var relative = folder.Value[path.Value.Length..].TrimStart('/');
-                    unsupported.Add(relative.Length == 0 ? info.Name : $"{relative}/{info.Name}");
-                    continue;
-                }
+                Add(folder, info);
+            }
+        }
 
-                var child = folder.Combine(info.Name);
-                if (info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                {
-                    links.Add(child);
-                }
-                else if (info is DirectoryInfo)
-                {
-                    folders.Add(child);
-                    Collect(child);
-                }
-                else
-                {
-                    files.Add(child);
-                }
+        private void Add(WorkspacePath folder, FileSystemInfo info)
+        {
+            if (!WorkspacePath.TryParse(info.Name, out var parsed) || parsed.Value != info.Name)
+            {
+                var relative = folder.Value[top.Value.Length..].TrimStart('/');
+                Unsupported.Add(relative.Length == 0 ? info.Name : $"{relative}/{info.Name}");
+                return;
+            }
+
+            var child = folder.Combine(info.Name);
+            if (info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                Links.Add(child);
+            }
+            else if (info is DirectoryInfo)
+            {
+                Folders.Add(child);
+                Collect(child);
+            }
+            else
+            {
+                Files.Add(child);
             }
         }
     }

@@ -169,7 +169,6 @@ internal static class JMeterFormat
         {
             var children = Children(tree).ToList();
             var level = parent.Inner();
-            var defaults = FolderDefaults.Empty;
 
             // Load settings at the plan's or a thread group's level apply to the whole run plan.
             var load = levelKind switch
@@ -183,7 +182,34 @@ internal static class JMeterFormat
                 _plan.Order = PlanOrder(children);
             }
 
-            // Config elements first: they apply to every sibling, whatever its position.
+            var defaults = ReadConfig(children, level, load);
+            var folders = new List<CollectionFolder>();
+            var requests = new List<HttpRequestDefinition>();
+            foreach (var (element, subtree) in children)
+            {
+                if (levelKind == LevelKind.ThreadGroup && _plan is not null)
+                {
+                    _plan.CurrentTop = element;
+                }
+
+                ReadChild(element, subtree, level, folders, requests);
+            }
+
+            if (levelKind != LevelKind.Plan && requests.Count == 0 && folders.Count == 0)
+            {
+                return null;
+            }
+
+            return new CollectionFolder(name, folders, requests) { Defaults = RewriteDefaults(defaults, name) };
+        }
+
+        /// <summary>
+        /// Reads a level's config elements, which apply to every sibling whatever its position,
+        /// into the scope and the folder's settings.
+        /// </summary>
+        private FolderDefaults ReadConfig(List<(XElement Element, XElement? Tree)> children, Scope level, LoadSettings? load)
+        {
+            var defaults = FolderDefaults.Empty;
             foreach (var (element, _) in children.Where(c => Enabled(c.Element)))
             {
                 switch (Kind(element))
@@ -191,11 +217,9 @@ internal static class JMeterFormat
                     case ElementKind.HttpDefaults:
                         var http = HttpFields.Read(element);
                         level.Defaults.Add(http);
-                        if (http.Timeout() is { } timeout)
-                        {
-                            defaults = defaults with { Settings = defaults.Settings with { Timeout = timeout } };
-                        }
-
+                        defaults = http.Timeout() is { } timeout
+                            ? defaults with { Settings = defaults.Settings with { Timeout = timeout } }
+                            : defaults;
                         break;
                     case ElementKind.Headers:
                         var headers = Headers(element);
@@ -205,11 +229,7 @@ internal static class JMeterFormat
                     case ElementKind.Auth:
                         var manager = AuthManager.Read(element, _notes);
                         level.Auth.Add(manager);
-                        if (manager.Universal is { } universal)
-                        {
-                            defaults = defaults with { Auth = universal };
-                        }
-
+                        defaults = manager.Universal is { } universal ? defaults with { Auth = universal } : defaults;
                         break;
                     case ElementKind.JsonExtractor:
                         level.Captures.AddRange(Captures(element));
@@ -230,86 +250,77 @@ internal static class JMeterFormat
                 defaults = defaults with { Variables = [new KeyValueEntry(_baseUrlVariable, effective.Origin())] };
             }
 
-            var folders = new List<CollectionFolder>();
-            var requests = new List<HttpRequestDefinition>();
-            foreach (var (element, subtree) in children)
+            return defaults;
+        }
+
+        /// <summary>Reads one element of a level: a request, or a thread group or controller as a folder.</summary>
+        private void ReadChild(XElement element, XElement? subtree, Scope level, List<CollectionFolder> folders, List<HttpRequestDefinition> requests)
+        {
+            var kind = Kind(element);
+
+            // A disabled request of a thread group is imported, and disabled in its run plan.
+            var enabled = Enabled(element);
+            if (!enabled && !(kind == ElementKind.Sampler && _plan is not null))
             {
-                var kind = Kind(element);
-                if (levelKind == LevelKind.ThreadGroup && _plan is not null)
-                {
-                    _plan.CurrentTop = element;
-                }
-
-                // A disabled request of a thread group is imported, and disabled in its run plan.
-                var enabled = Enabled(element);
-                if (!enabled && !(kind == ElementKind.Sampler && _plan is not null))
-                {
-                    _notes.Add("Skipped disabled elements", Label(element));
-                    continue;
-                }
-
-                switch (kind)
-                {
-                    case ElementKind.Sampler:
-                        if (ReadRequest(element, subtree, level) is { } read)
-                        {
-                            requests.Add(read.Request);
-                            _plan?.Requests.Add(new PlanRequest(read.Request, enabled, _plan.CurrentTop, read.Assertion));
-                            if (!enabled)
-                            {
-                                _notes.Add("Imported disabled requests; they are disabled in their run plan", $"'{read.Request.Name}'");
-                            }
-                        }
-
-                        break;
-                    case ElementKind.ThreadGroup:
-                        _plan = StartPlan(element);
-                        var group = ReadLevel(TestName(element), subtree, level, LevelKind.ThreadGroup);
-                        if (_plan is not null && group is not null)
-                        {
-                            _plans.Add(_plan);
-                        }
-
-                        _plan = null;
-                        if (group is not null)
-                        {
-                            folders.Add(group);
-                        }
-
-                        break;
-                    case ElementKind.Controller:
-                    case ElementKind.LogicController:
-                        if (kind == ElementKind.LogicController && !_mapped.Contains(element))
-                        {
-                            _notes.Add("Imported as plain folders; Dynpost doesn't run JMeter's logic controllers", Label(element));
-                        }
-
-                        if (ReadLevel(TestName(element), subtree, level, LevelKind.Controller) is { } folder)
-                        {
-                            folders.Add(folder);
-                        }
-
-                        break;
-                    default:
-                        NoteSkipped(element, kind);
-                        break;
-                }
+                _notes.Add("Skipped disabled elements", Label(element));
+                return;
             }
 
-            if (levelKind != LevelKind.Plan && requests.Count == 0 && folders.Count == 0)
+            switch (kind)
             {
-                return null;
+                case ElementKind.Sampler:
+                    ReadSampler(element, subtree, level, enabled, requests);
+                    break;
+                case ElementKind.ThreadGroup:
+                    _plan = StartPlan(element);
+                    var group = ReadLevel(TestName(element), subtree, level, LevelKind.ThreadGroup);
+                    if (_plan is not null && group is not null)
+                    {
+                        _plans.Add(_plan);
+                    }
+
+                    _plan = null;
+                    folders.AddRange(group is null ? [] : [group]);
+                    break;
+                case ElementKind.Controller:
+                case ElementKind.LogicController:
+                    if (kind == ElementKind.LogicController && !_mapped.Contains(element))
+                    {
+                        _notes.Add("Imported as plain folders; Dynpost doesn't run JMeter's logic controllers", Label(element));
+                    }
+
+                    var folder = ReadLevel(TestName(element), subtree, level, LevelKind.Controller);
+                    folders.AddRange(folder is null ? [] : [folder]);
+                    break;
+                default:
+                    NoteSkipped(element, kind);
+                    break;
+            }
+        }
+
+        private void ReadSampler(XElement element, XElement? subtree, Scope level, bool enabled, List<HttpRequestDefinition> requests)
+        {
+            if (ReadRequest(element, subtree, level) is not { } read)
+            {
+                return;
             }
 
-            defaults = defaults with
+            requests.Add(read.Request);
+            _plan?.Requests.Add(new PlanRequest(read.Request, enabled, _plan.CurrentTop, read.Assertion));
+            if (!enabled)
+            {
+                _notes.Add("Imported disabled requests; they are disabled in their run plan", $"'{read.Request.Name}'");
+            }
+        }
+
+        /// <summary>The folder's settings with JMeter's variable references rewritten.</summary>
+        private FolderDefaults RewriteDefaults(FolderDefaults defaults, string name) =>
+            defaults with
             {
                 Headers = defaults.Headers.Select(h => h with { Key = _rewriter.Rewrite(h.Key, name), Value = _rewriter.Rewrite(h.Value, name) }).ToList(),
                 Auth = RewriteAuth(defaults.Auth, name),
                 Variables = defaults.Variables.Select(v => v with { Value = _rewriter.Rewrite(v.Value, name) }).ToList(),
             };
-
-            return new CollectionFolder(name, folders, requests) { Defaults = defaults };
-        }
 
         private (HttpRequestDefinition Request, RunAssertion? Assertion)? ReadRequest(XElement sampler, XElement? tree, Scope parent)
         {
@@ -411,26 +422,7 @@ internal static class JMeterFormat
                 case "ThreadGroup":
                     threads = (int)Math.Round(Number(Str(group, "ThreadGroup.num_threads")) ?? 1);
                     rampUp = Seconds(Number(Str(group, "ThreadGroup.ramp_time")));
-                    var loops = Number(Str(Elem(group, "ThreadGroup.main_controller"), "LoopController.loops")) ?? 1;
-                    var scheduled = Bool(group, "ThreadGroup.scheduler") == true ? Number(Str(group, "ThreadGroup.duration")) : null;
-                    if (loops > 0)
-                    {
-                        iterations = (int)Math.Min(Math.Round(loops), RunPlan.MaxIterations);
-                        if (scheduled is > 0)
-                        {
-                            _notes.Add("Thread groups with both a loop count and a duration; their run plan counts iterations", $"'{name}'");
-                        }
-                    }
-                    else if (scheduled is > 0)
-                    {
-                        duration = Seconds(scheduled);
-                    }
-                    else
-                    {
-                        duration = DefaultDuration;
-                        _notes.Add($"Thread groups that loop forever; their run plan runs for {RunText.FormatDuration(DefaultDuration)}", $"'{name}'");
-                    }
-
+                    (iterations, duration) = ThreadGroupLength(group, name);
                     break;
                 case "com.blazemeter.jmeter.threads.concurrency.ConcurrencyThreadGroup":
                     var minutes = Str(group, "Unit") == "M";
@@ -472,6 +464,30 @@ internal static class JMeterFormat
 
             var load = new RunLoad(Math.Clamp(threads, 1, RunPlan.MaxThreads), iterations, duration, rampUp, TimeSpan.Zero, TimeSpan.Zero, null);
             return new PlanBuilder(name.Length > 0 ? name : "Thread Group", load);
+        }
+
+        /// <summary>How long a plain Thread Group runs: its loop count, else its scheduled duration.</summary>
+        private (int? Iterations, TimeSpan? Duration) ThreadGroupLength(XElement group, string name)
+        {
+            var loops = Number(Str(Elem(group, "ThreadGroup.main_controller"), "LoopController.loops")) ?? 1;
+            var scheduled = Bool(group, "ThreadGroup.scheduler") == true ? Number(Str(group, "ThreadGroup.duration")) : null;
+            if (loops > 0)
+            {
+                if (scheduled is > 0)
+                {
+                    _notes.Add("Thread groups with both a loop count and a duration; their run plan counts iterations", $"'{name}'");
+                }
+
+                return ((int)Math.Min(Math.Round(loops), RunPlan.MaxIterations), null);
+            }
+
+            if (scheduled is > 0)
+            {
+                return (null, Seconds(scheduled));
+            }
+
+            _notes.Add($"Thread groups that loop forever; their run plan runs for {RunText.FormatDuration(DefaultDuration)}", $"'{name}'");
+            return (null, DefaultDuration);
         }
 
         /// <summary>
@@ -613,7 +629,12 @@ internal static class JMeterFormat
             }
 
             var delimiter = Str(element, "delimiter") ?? ",";
-            delimiter = delimiter is "\\t" or "\t" ? "\t" : delimiter.Length == 0 ? "," : delimiter;
+            delimiter = delimiter switch
+            {
+                "\\t" or "\t" => "\t",
+                "" => ",",
+                _ => delimiter,
+            };
             var names = (Str(element, "variableNames") ?? string.Empty).Trim();
             string? header = null;
             if (names.Length > 0)
@@ -658,29 +679,38 @@ internal static class JMeterFormat
             var field = Str(element, "Assertion.test_field");
             var type = (int)(Number(Str(element, "Assertion.test_type")) ?? 0);
             var strings = Prop(element, "Asserion.test_strings")?.Elements().Select(e => e.Value).Where(v => v.Length > 0).ToList() ?? [];
-            const int Match = 1, Contains = 2, Not = 4, Equals = 8, Substring = 16;
-            var negated = (type & Not) != 0;
-            if (strings.Count > 0 && strings.All(v => !v.Contains("${", StringComparison.Ordinal)))
+            var assertion = strings.Count > 0 && strings.All(v => !v.Contains("${", StringComparison.Ordinal))
+                ? ResponseAssertion(field, type, strings)
+                : null;
+            if (assertion is not null)
             {
-                if (field == "Assertion.response_code" && !negated)
-                {
-                    var codes = strings.Select(StatusPattern).ToList();
-                    if (codes.All(c => c is not null))
-                    {
-                        return new RunAssertion(codes!, null, null, null);
-                    }
-                }
-                else if (field == "Assertion.response_data" && strings.Count == 1 && (type & Equals) == 0
-                    && ((type & Substring) != 0 || ((type & (Match | Contains)) != 0 && !HasRegexSyntax(strings[0]))))
-                {
-                    return negated
-                        ? new RunAssertion([], null, null, strings[0])
-                        : new RunAssertion([], null, strings[0], null);
-                }
+                return assertion;
             }
 
             _notes.Add("Not imported: assertions a run plan can't check (status codes, a body text it contains or doesn't, a time limit)", Label(element));
             return null;
+        }
+
+        /// <summary>The status codes, or the body text, a Response Assertion checks; <c>null</c> for other checks.</summary>
+        private static RunAssertion? ResponseAssertion(string? field, int type, List<string> strings)
+        {
+            const int Match = 1, Contains = 2, Not = 4, Equals = 8, Substring = 16;
+            var negated = (type & Not) != 0;
+            if (field == "Assertion.response_code" && !negated)
+            {
+                var codes = strings.Select(StatusPattern).ToList();
+                return codes.All(c => c is not null) ? new RunAssertion(codes!, null, null, null) : null;
+            }
+
+            var plainText = (type & Substring) != 0 || ((type & (Match | Contains)) != 0 && !HasRegexSyntax(strings[0]));
+            if (field != "Assertion.response_data" || strings.Count != 1 || (type & Equals) != 0 || !plainText)
+            {
+                return null;
+            }
+
+            return negated
+                ? new RunAssertion([], null, null, strings[0])
+                : new RunAssertion([], null, strings[0], null);
         }
 
         private static string? StatusPattern(string text)
@@ -775,26 +805,30 @@ internal static class JMeterFormat
             var value = (text ?? string.Empty).Trim();
             for (var depth = 0; depth < 5 && value.StartsWith("${", StringComparison.Ordinal) && value.EndsWith('}'); depth++)
             {
-                var inner = value[2..^1].Trim();
-                if (inner.StartsWith("__P(", StringComparison.Ordinal) && inner.EndsWith(')'))
-                {
-                    var args = inner[4..^1].Split(',');
-                    value = args.Length > 1 ? args[1].Trim() : string.Empty;
-                }
-                else if (inner.StartsWith("__property(", StringComparison.Ordinal) && inner.EndsWith(')'))
-                {
-                    var args = inner[11..^1].Split(',');
-                    value = args.Length > 2 ? args[2].Trim() : string.Empty;
-                }
-                else
-                {
-                    value = _planVariables.FirstOrDefault(v => v.Key == inner)?.Value.Trim() ?? string.Empty;
-                }
+                value = Dereference(value[2..^1].Trim());
             }
 
             return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)
                 ? number
                 : null;
+        }
+
+        /// <summary>The value <c>${inner}</c> stands for: a property's default, or a User Defined Variable's value.</summary>
+        private string Dereference(string inner)
+        {
+            if (inner.StartsWith("__P(", StringComparison.Ordinal) && inner.EndsWith(')'))
+            {
+                var args = inner[4..^1].Split(',');
+                return args.Length > 1 ? args[1].Trim() : string.Empty;
+            }
+
+            if (inner.StartsWith("__property(", StringComparison.Ordinal) && inner.EndsWith(')'))
+            {
+                var args = inner[11..^1].Split(',');
+                return args.Length > 2 ? args[2].Trim() : string.Empty;
+            }
+
+            return _planVariables.FirstOrDefault(v => v.Key == inner)?.Value.Trim() ?? string.Empty;
         }
 
         private static TimeSpan Seconds(double? seconds) => seconds is > 0 ? TimeSpan.FromSeconds(Math.Min(seconds.Value, RunPlan.MaxDuration.TotalSeconds)) : TimeSpan.Zero;
@@ -835,16 +869,7 @@ internal static class JMeterFormat
         {
             if (http.Multipart || http.Files.Any(f => f.Name.Length > 0))
             {
-                var fields = arguments
-                    .Select(a => new FormField(a.Name, a.Value))
-                    .Concat(http.Files.Where(f => f.Name.Length > 0).Select(f => FormField.File(f.Name, f.Path, f.MimeType)))
-                    .ToList();
-                if (http.Files.Any(f => f.Name.Length == 0))
-                {
-                    _notes.Add("Skipped files without a parameter name in multipart requests", $"'{name}'");
-                }
-
-                return InterchangeText.FormBody(fields);
+                return MultipartBody(http, arguments, name);
             }
 
             if (http.Files.FirstOrDefault() is { } file)
@@ -861,14 +886,7 @@ internal static class JMeterFormat
             var raw = http.RawBody || (sendsBody && arguments.Count > 0 && arguments.All(a => a.Name.Length == 0));
             if (raw)
             {
-                var text = string.Concat(arguments.Select(a => a.Value));
-                if (text.Length == 0)
-                {
-                    return RequestBody.None;
-                }
-
-                var json = InterchangeText.IsJson(contentType) || (contentType is null && LooksLikeJson(text));
-                return new RequestBody(json ? BodyType.Json : BodyType.Text, text);
+                return RawBody(string.Concat(arguments.Select(a => a.Value)), contentType);
             }
 
             if (sendsBody && arguments.Count > 0)
@@ -881,6 +899,31 @@ internal static class JMeterFormat
             return RequestBody.None;
         }
 
+        private RequestBody MultipartBody(HttpFields http, List<Argument> arguments, string name)
+        {
+            var fields = arguments
+                .Select(a => new FormField(a.Name, a.Value))
+                .Concat(http.Files.Where(f => f.Name.Length > 0).Select(f => FormField.File(f.Name, f.Path, f.MimeType)))
+                .ToList();
+            if (http.Files.Any(f => f.Name.Length == 0))
+            {
+                _notes.Add("Skipped files without a parameter name in multipart requests", $"'{name}'");
+            }
+
+            return InterchangeText.FormBody(fields);
+        }
+
+        private static RequestBody RawBody(string text, string? contentType)
+        {
+            if (text.Length == 0)
+            {
+                return RequestBody.None;
+            }
+
+            var json = InterchangeText.IsJson(contentType) || (contentType is null && LooksLikeJson(text));
+            return new RequestBody(json ? BodyType.Json : BodyType.Text, text);
+        }
+
         private IEnumerable<CaptureRule> Captures(XElement extractor)
         {
             var label = Label(extractor);
@@ -891,7 +934,7 @@ internal static class JMeterFormat
             {
                 var variable = names[i].Trim();
                 var path = i < paths.Length ? paths[i].Trim() : string.Empty;
-                var match = i < matches.Length ? matches[i].Trim() : matches.Length == 1 ? matches[0].Trim() : string.Empty;
+                var match = MatchNumber(matches, i);
                 if (variable.Length == 0 && path.Length == 0)
                 {
                     continue;
@@ -905,6 +948,17 @@ internal static class JMeterFormat
 
                 yield return new CaptureRule(variable, path);
             }
+        }
+
+        /// <summary>The match number of an extractor's <paramref name="i"/>th variable: its own, or the only one given.</summary>
+        private static string MatchNumber(string[] matches, int i)
+        {
+            if (i < matches.Length)
+            {
+                return matches[i].Trim();
+            }
+
+            return matches.Length == 1 ? matches[0].Trim() : string.Empty;
         }
 
         private RequestAuth RewriteAuth(RequestAuth auth, string owner) => auth switch
@@ -1147,7 +1201,7 @@ internal static class JMeterFormat
             // Redirects are followed unless both ways of following them are off.
             var follow = Bool(element, "HTTPSampler.follow_redirects");
             var auto = Bool(element, "HTTPSampler.auto_redirects");
-            bool? followRedirects = follow is null && auto is null ? null : follow == true || auto == true ? null : false;
+            bool? followRedirects = follow != true && auto != true && (follow == false || auto == false) ? false : null;
 
             return new HttpFields(
                 (Str(element, "HTTPSampler.protocol") ?? string.Empty).Trim().ToLowerInvariant(),
@@ -1434,13 +1488,7 @@ internal static class JMeterFormat
             var trimmed = inner.Trim();
             if (!trimmed.StartsWith("__", StringComparison.Ordinal))
             {
-                if (VariableTemplate.IsValidName(trimmed))
-                {
-                    return "{{" + trimmed + "}}";
-                }
-
-                notes.Add("Variables whose names Dynpost can't use, kept as text", $"${{{inner}}} in {owner}");
-                return null;
+                return VariableReference(trimmed, inner, owner);
             }
 
             var open = trimmed.IndexOf('(');
@@ -1453,37 +1501,60 @@ internal static class JMeterFormat
                 case "__Random" when args.Count >= 2
                     && long.TryParse(args[0].Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var min)
                     && long.TryParse(args[1].Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var max):
-                    if (args.Count > 2 && args[2].Trim().Length > 0)
-                    {
-                        notes.Add("__Random doesn't store its value in a variable in Dynpost", owner);
-                    }
-
-                    return $"{{{{$randomInt {min} {max}}}}}";
+                    return RandomReference(min, max, args, owner);
                 case "__time" when args.Count == 0 || args[0].Trim().Length == 0:
                     notes.Add("${__time()} became {{$timestamp}}000: milliseconds, but only to the second", owner);
                     return "{{$timestamp}}000";
                 case "__time" when args[0].Trim() == "/1000":
                     return "{{$timestamp}}";
                 case "__P" or "__property" when args.Count >= 1 && VariableTemplate.IsValidName(args[0].Trim()):
-                    var name = args[0].Trim();
-                    var fallback = function == "__P" ? (args.Count > 1 ? args[1] : null) : (args.Count > 2 ? args[2] : null);
-                    if (fallback is not null && fallback.Length > 0)
-                    {
-                        if (PropertyDefaults.All(p => p.Key != name) && planVariables.All(v => v.Key != name))
-                        {
-                            PropertyDefaults.Add(new KeyValueEntry(name, Rewrite(fallback, owner)));
-                        }
-                    }
-                    else if (!PropertiesWithoutDefault.Contains(name))
-                    {
-                        PropertiesWithoutDefault.Add(name);
-                    }
-
-                    return "{{" + name + "}}";
+                    return PropertyReference(function, args, owner);
                 default:
                     notes.Add("JMeter functions Dynpost doesn't have, kept as text", $"{function} in {owner}");
                     return null;
             }
+        }
+
+        private string? VariableReference(string name, string inner, string owner)
+        {
+            if (VariableTemplate.IsValidName(name))
+            {
+                return "{{" + name + "}}";
+            }
+
+            notes.Add("Variables whose names Dynpost can't use, kept as text", $"${{{inner}}} in {owner}");
+            return null;
+        }
+
+        private string RandomReference(long min, long max, List<string> args, string owner)
+        {
+            if (args.Count > 2 && args[2].Trim().Length > 0)
+            {
+                notes.Add("__Random doesn't store its value in a variable in Dynpost", owner);
+            }
+
+            return $"{{{{$randomInt {min} {max}}}}}";
+        }
+
+        /// <summary>A <c>__P</c> or <c>__property</c> reference as a variable, recording its default.</summary>
+        private string PropertyReference(string function, List<string> args, string owner)
+        {
+            var name = args[0].Trim();
+            var fallbackIndex = function == "__P" ? 1 : 2;
+            var fallback = args.Count > fallbackIndex ? args[fallbackIndex] : null;
+            if (string.IsNullOrEmpty(fallback))
+            {
+                if (!PropertiesWithoutDefault.Contains(name))
+                {
+                    PropertiesWithoutDefault.Add(name);
+                }
+            }
+            else if (PropertyDefaults.All(p => p.Key != name) && planVariables.All(v => v.Key != name))
+            {
+                PropertyDefaults.Add(new KeyValueEntry(name, Rewrite(fallback, owner)));
+            }
+
+            return "{{" + name + "}}";
         }
 
         /// <summary>A function's arguments: split on commas outside nested references; <c>\,</c> is a comma.</summary>

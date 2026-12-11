@@ -34,53 +34,13 @@ internal static class PorcelainStatusParser
                 continue;
             }
 
-            switch (record[0])
+            if (record[0] == '#')
             {
-                case '#':
-                    ParseHeader(record, ref branch, ref upstream, ref ahead, ref behind, ref unborn, ref hasCounts);
-                    break;
-
-                // 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
-                case '1':
-                {
-                    var fields = record.Split(' ', 9);
-                    if (fields.Length == 9)
-                    {
-                        Add(changes, workspacePrefix, fields[8], OrdinaryStatus(fields[1]));
-                    }
-
-                    break;
-                }
-
-                // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>, then NUL and <origPath>
-                case '2':
-                {
-                    var fields = record.Split(' ', 10);
-                    var originalPath = i + 1 < records.Length ? records[++i] : null;
-                    if (fields.Length == 10)
-                    {
-                        AddRenameOrCopy(changes, workspacePrefix, fields[9], originalPath, fields[8]);
-                    }
-
-                    break;
-                }
-
-                // u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
-                case 'u':
-                {
-                    var fields = record.Split(' ', 11);
-                    if (fields.Length == 11)
-                    {
-                        Add(changes, workspacePrefix, fields[10], GitFileStatus.Conflicted);
-                    }
-
-                    break;
-                }
-
-                // ? <path>
-                case '?':
-                    Add(changes, workspacePrefix, record[2..], GitFileStatus.Untracked);
-                    break;
+                ParseHeader(record, ref branch, ref upstream, ref ahead, ref behind, ref unborn, ref hasCounts);
+            }
+            else
+            {
+                ParseEntry(records, ref i, changes, workspacePrefix);
             }
         }
 
@@ -95,6 +55,56 @@ internal static class PorcelainStatusParser
             changes,
             IsUnborn: unborn,
             IsUpstreamGone: upstream is not null && !hasCounts);
+    }
+
+    /// <summary>Adds the change of the entry at <paramref name="i"/>; a rename or copy also reads its original path.</summary>
+    private static void ParseEntry(string[] records, ref int i, List<GitChange> changes, string workspacePrefix)
+    {
+        var record = records[i];
+        switch (record[0])
+        {
+            // 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
+            case '1':
+            {
+                var fields = record.Split(' ', 9);
+                if (fields.Length == 9)
+                {
+                    Add(changes, workspacePrefix, fields[8], OrdinaryStatus(fields[1]));
+                }
+
+                break;
+            }
+
+            // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>, then NUL and <origPath>
+            case '2':
+            {
+                var fields = record.Split(' ', 10);
+                var originalPath = i + 1 < records.Length ? records[++i] : null;
+                if (fields.Length == 10)
+                {
+                    AddRenameOrCopy(changes, workspacePrefix, fields[9], originalPath, fields[8]);
+                }
+
+                break;
+            }
+
+            // u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
+            case 'u':
+            {
+                var fields = record.Split(' ', 11);
+                if (fields.Length == 11)
+                {
+                    Add(changes, workspacePrefix, fields[10], GitFileStatus.Conflicted);
+                }
+
+                break;
+            }
+
+            // ? <path>
+            case '?':
+                Add(changes, workspacePrefix, record[2..], GitFileStatus.Untracked);
+                break;
+        }
     }
 
     private static void ParseHeader(string record, ref string? branch, ref string? upstream, ref int ahead, ref int behind,

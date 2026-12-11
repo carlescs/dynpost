@@ -49,57 +49,11 @@ public sealed class CurlConverter : ICurlConverter
             return new Error(ErrorCodes.InvalidRequest, "Paste a command that starts with 'curl'.");
         }
 
-        var warnings = new List<string>();
-        string? method = null;
-        string? url = null;
-        var headers = new List<KeyValueEntry>();
-        var data = new List<(string Kind, string Value)>();
-        var form = new List<FormField>();
-        string? user = null;
-        var digest = false;
-        var get = false;
-        var head = false;
-        var json = false;
-        var settings = RequestSettings.Inherit;
-
+        var options = new CurlOptions();
         for (var i = 1; i < words.Count; i++)
         {
+            ExpandShortGroup(words, i);
             var word = words[i];
-            string Value()
-            {
-                if (i + 1 >= words.Count)
-                {
-                    throw new FormatException($"'{word}' needs a value.");
-                }
-
-                return words[++i];
-            }
-
-            // Short options can be grouped (-sSL) and take their value attached (-XPOST, -HAccept:x).
-            if (word.Length > 2 && word[0] == '-' && word[1] != '-')
-            {
-                var group = word[1..];
-                var expanded = new List<string>();
-                for (var j = 0; j < group.Length; j++)
-                {
-                    var option = "-" + group[j];
-                    expanded.Add(option);
-                    if (ShortWithValue.Contains(group[j], StringComparison.Ordinal))
-                    {
-                        if (j + 1 < group.Length)
-                        {
-                            expanded.Add(group[(j + 1)..]);
-                        }
-
-                        break;
-                    }
-                }
-
-                words.RemoveAt(i);
-                words.InsertRange(i, expanded);
-                word = words[i];
-            }
-
             string? inline = null;
             if (word.StartsWith("--", StringComparison.Ordinal) && word.IndexOf('=') is var eq and > 2)
             {
@@ -107,218 +61,330 @@ public sealed class CurlConverter : ICurlConverter
                 word = word[..eq];
             }
 
-            string Arg() => inline ?? Value();
+            var index = i;
+            string Arg()
+            {
+                if (inline is not null)
+                {
+                    return inline;
+                }
+
+                if (index + 1 >= words.Count)
+                {
+                    throw new FormatException($"'{words[index]}' needs a value.");
+                }
+
+                return words[++index];
+            }
 
             try
             {
-                switch (word)
+                options.Apply(word, Arg);
+            }
+            catch (Exception ex) when (ex is FormatException or OverflowException)
+            {
+                return new Error(ErrorCodes.InvalidRequest, $"'{word}' needs a valid value.");
+            }
+
+            i = index;
+        }
+
+        return options.ToRequest();
+    }
+
+    /// <summary>
+    /// Expands a group of short options at <paramref name="index"/> (-sSL) into separate words,
+    /// splitting off an attached value (-XPOST, -HAccept:x).
+    /// </summary>
+    private static void ExpandShortGroup(List<string> words, int index)
+    {
+        var word = words[index];
+        if (word.Length <= 2 || word[0] != '-' || word[1] == '-')
+        {
+            return;
+        }
+
+        var group = word[1..];
+        var expanded = new List<string>();
+        for (var j = 0; j < group.Length; j++)
+        {
+            expanded.Add("-" + group[j]);
+            if (ShortWithValue.Contains(group[j], StringComparison.Ordinal))
+            {
+                if (j + 1 < group.Length)
                 {
-                    case "-X" or "--request":
-                        method = Arg().ToUpperInvariant();
-                        break;
-                    case "-H" or "--header":
-                        var header = Arg();
-                        var colon = header.IndexOf(':');
-                        if (colon > 0)
-                        {
-                            headers.Add(new KeyValueEntry(header[..colon].Trim(), header[(colon + 1)..].Trim()));
-                        }
-                        else if (header.EndsWith(';'))
-                        {
-                            headers.Add(new KeyValueEntry(header.TrimEnd(';').Trim(), string.Empty));
-                        }
-
-                        break;
-                    case "-d" or "--data" or "--data-ascii":
-                        data.Add(("data", Arg()));
-                        break;
-                    case "--data-raw":
-                        data.Add(("raw", Arg()));
-                        break;
-                    case "--data-binary":
-                        data.Add(("binary", Arg()));
-                        break;
-                    case "--data-urlencode":
-                        data.Add(("urlencode", Arg()));
-                        break;
-                    case "--json":
-                        data.Add(("raw", Arg()));
-                        json = true;
-                        break;
-                    case "-F" or "--form":
-                        form.Add(FormFieldOf(Arg(), literal: false, warnings));
-                        break;
-                    case "--form-string":
-                        form.Add(FormFieldOf(Arg(), literal: true, warnings));
-                        break;
-                    case "-u" or "--user":
-                        user = Arg();
-                        break;
-                    case "--digest":
-                        digest = true;
-                        break;
-                    case "-G" or "--get":
-                        get = true;
-                        break;
-                    case "-I" or "--head":
-                        head = true;
-                        break;
-                    case "-k" or "--insecure":
-                        settings = settings with { VerifyTls = false };
-                        break;
-                    case "-L" or "--location":
-                        // Dynpost follows redirects by default.
-                        break;
-                    case "--max-redirs":
-                        settings = settings with { MaxRedirects = int.Parse(Arg(), CultureInfo.InvariantCulture) };
-                        break;
-                    case "-m" or "--max-time":
-                        settings = settings with { Timeout = TimeSpan.FromSeconds(double.Parse(Arg(), CultureInfo.InvariantCulture)) };
-                        break;
-                    case "--http2" or "--http2-prior-knowledge":
-                        settings = settings with { HttpVersion = HttpVersionPreference.Http2 };
-                        break;
-                    case "--url":
-                        url = Arg();
-                        break;
-                    case "-A" or "--user-agent":
-                        headers.Add(new KeyValueEntry("User-Agent", Arg()));
-                        break;
-                    case "-e" or "--referer":
-                        headers.Add(new KeyValueEntry("Referer", Arg()));
-                        break;
-                    case "-b" or "--cookie":
-                        var cookie = Arg();
-                        if (cookie.Contains('='))
-                        {
-                            headers.Add(new KeyValueEntry("Cookie", cookie));
-                        }
-                        else
-                        {
-                            warnings.Add($"Skipped --cookie {cookie}: Dynpost can't read cookies from a file.");
-                        }
-
-                        break;
-                    case "--oauth2-bearer":
-                        headers.Add(new KeyValueEntry("Authorization", $"Bearer {Arg()}"));
-                        break;
-                    case var ignored when IgnoredWithValue.Contains(ignored):
-                        Arg();
-                        break;
-                    case var flag when IgnoredFlags.Contains(flag):
-                        break;
-                    case var option when option.StartsWith('-') && option.Length > 1:
-                        warnings.Add($"Skipped {option}: Dynpost doesn't support it.");
-                        break;
-                    default:
-                        if (url is null)
-                        {
-                            url = word;
-                        }
-                        else
-                        {
-                            warnings.Add($"Skipped the extra URL {word}: a request has one URL.");
-                        }
-
-                        break;
+                    expanded.Add(group[(j + 1)..]);
                 }
+
+                break;
             }
-            catch (FormatException)
+        }
+
+        words.RemoveAt(index);
+        words.InsertRange(index, expanded);
+    }
+
+    /// <summary>What a cURL command's options say about the request, collected while reading them.</summary>
+    private sealed class CurlOptions
+    {
+        private readonly List<string> _warnings = [];
+        private readonly List<(string Kind, string Value)> _data = [];
+        private readonly List<FormField> _form = [];
+        private List<KeyValueEntry> _headers = [];
+        private string? _method;
+        private string? _url;
+        private string? _user;
+        private bool _digest;
+        private bool _get;
+        private bool _head;
+        private bool _json;
+        private RequestSettings _settings = RequestSettings.Inherit;
+
+        /// <summary>Applies one option (or the URL); <paramref name="arg"/> reads its value.</summary>
+        public void Apply(string word, Func<string> arg)
+        {
+            switch (word)
             {
-                return new Error(ErrorCodes.InvalidRequest, $"'{word}' needs a valid value.");
+                case "-X" or "--request":
+                    _method = arg().ToUpperInvariant();
+                    break;
+                case "-H" or "--header":
+                    AddHeader(arg());
+                    break;
+                case "-d" or "--data" or "--data-ascii":
+                    _data.Add(("data", arg()));
+                    break;
+                case "--data-raw":
+                    _data.Add(("raw", arg()));
+                    break;
+                case "--data-binary":
+                    _data.Add(("binary", arg()));
+                    break;
+                case "--data-urlencode":
+                    _data.Add(("urlencode", arg()));
+                    break;
+                case "--json":
+                    _data.Add(("raw", arg()));
+                    _json = true;
+                    break;
+                case "-F" or "--form":
+                    _form.Add(FormFieldOf(arg(), literal: false, _warnings));
+                    break;
+                case "--form-string":
+                    _form.Add(FormFieldOf(arg(), literal: true, _warnings));
+                    break;
+                case "-u" or "--user":
+                    _user = arg();
+                    break;
+                case "--digest":
+                    _digest = true;
+                    break;
+                case "-G" or "--get":
+                    _get = true;
+                    break;
+                case "-I" or "--head":
+                    _head = true;
+                    break;
+                case "-k" or "--insecure":
+                    _settings = _settings with { VerifyTls = false };
+                    break;
+                case "-L" or "--location":
+                    // Dynpost follows redirects by default.
+                    break;
+                case "--max-redirs":
+                    _settings = _settings with { MaxRedirects = int.Parse(arg(), CultureInfo.InvariantCulture) };
+                    break;
+                case "-m" or "--max-time":
+                    _settings = _settings with { Timeout = TimeSpan.FromSeconds(double.Parse(arg(), CultureInfo.InvariantCulture)) };
+                    break;
+                case "--http2" or "--http2-prior-knowledge":
+                    _settings = _settings with { HttpVersion = HttpVersionPreference.Http2 };
+                    break;
+                case "--url":
+                    _url = arg();
+                    break;
+                case "-A" or "--user-agent":
+                    _headers.Add(new KeyValueEntry("User-Agent", arg()));
+                    break;
+                case "-e" or "--referer":
+                    _headers.Add(new KeyValueEntry("Referer", arg()));
+                    break;
+                case "-b" or "--cookie":
+                    AddCookie(arg());
+                    break;
+                case "--oauth2-bearer":
+                    _headers.Add(new KeyValueEntry("Authorization", $"Bearer {arg()}"));
+                    break;
+                case var ignored when IgnoredWithValue.Contains(ignored):
+                    arg();
+                    break;
+                case var flag when IgnoredFlags.Contains(flag):
+                    break;
+                case var option when option.StartsWith('-') && option.Length > 1:
+                    _warnings.Add($"Skipped {option}: Dynpost doesn't support it.");
+                    break;
+                default:
+                    AddUrl(word);
+                    break;
             }
-            catch (OverflowException)
+        }
+
+        private void AddHeader(string header)
+        {
+            var colon = header.IndexOf(':');
+            if (colon > 0)
             {
-                return new Error(ErrorCodes.InvalidRequest, $"'{word}' needs a valid value.");
+                _headers.Add(new KeyValueEntry(header[..colon].Trim(), header[(colon + 1)..].Trim()));
             }
-        }
-
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            return new Error(ErrorCodes.InvalidRequest, "The cURL command has no URL.");
-        }
-
-        var (baseUrl, query) = InterchangeText.SplitQuery(url.Trim());
-        var body = RequestBody.None;
-
-        if (get && data.Count > 0)
-        {
-            // -G sends the data as the query string.
-            foreach (var (_, value) in data)
+            else if (header.EndsWith(';'))
             {
-                query.AddRange(UrlEncodedPairs(value).Select(f => new KeyValueEntry(f.Name, f.Value)));
+                _headers.Add(new KeyValueEntry(header.TrimEnd(';').Trim(), string.Empty));
             }
-
-            data.Clear();
         }
 
-        var contentType = headers.LastOrDefault(h => string.Equals(h.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))?.Value;
-        if (form.Count > 0)
+        private void AddCookie(string cookie)
         {
-            body = RequestBody.WithFields(BodyType.Form, form);
-            if (data.Count > 0)
+            if (cookie.Contains('='))
             {
-                warnings.Add("Skipped the -d data: the command also sends a multipart (-F) body.");
+                _headers.Add(new KeyValueEntry("Cookie", cookie));
+            }
+            else
+            {
+                _warnings.Add($"Skipped --cookie {cookie}: Dynpost can't read cookies from a file.");
             }
         }
-        else if (data.Count > 0)
+
+        private void AddUrl(string word)
         {
-            body = DataBody(data, contentType, json, warnings);
+            if (_url is null)
+            {
+                _url = word;
+            }
+            else
+            {
+                _warnings.Add($"Skipped the extra URL {word}: a request has one URL.");
+            }
         }
 
-        if (json)
+        /// <summary>The request the options describe.</summary>
+        public Result<ParsedCurl> ToRequest()
         {
-            headers = AddUnlessSet(headers, "Content-Type", "application/json");
-            headers = AddUnlessSet(headers, "Accept", "application/json");
+            if (string.IsNullOrWhiteSpace(_url))
+            {
+                return new Error(ErrorCodes.InvalidRequest, "The cURL command has no URL.");
+            }
+
+            var (baseUrl, query) = InterchangeText.SplitQuery(_url.Trim());
+            if (_get && _data.Count > 0)
+            {
+                // -G sends the data as the query string.
+                foreach (var (_, value) in _data)
+                {
+                    query.AddRange(UrlEncodedPairs(value).Select(f => new KeyValueEntry(f.Name, f.Value)));
+                }
+
+                _data.Clear();
+            }
+
+            var body = Body();
+            if (_json)
+            {
+                _headers = AddUnlessSet(_headers, "Content-Type", "application/json");
+                _headers = AddUnlessSet(_headers, "Accept", "application/json");
+            }
+
+            var auth = Auth();
+            var methodName = _method ?? DefaultMethod(body);
+            if (!RequestMethods.TryParse(methodName, out var requestMethod))
+            {
+                return new Error(ErrorCodes.InvalidRequest, $"Dynpost doesn't support the {methodName} method.");
+            }
+
+            var request = new HttpRequestDefinition(
+                RequestName(requestMethod, baseUrl),
+                requestMethod,
+                baseUrl,
+                query,
+                InterchangeText.WithoutImpliedContentType(_headers, body.Type),
+                auth,
+                body)
+            {
+                Settings = _settings,
+            };
+            request = request with { PathParams = PathParameters.Sync(request.Url, []) };
+
+            var errors = request.Validate();
+            return errors.Count > 0
+                ? new Error(ErrorCodes.InvalidRequest, string.Join(" ", errors))
+                : new ParsedCurl(request, _warnings);
         }
 
-        var auth = RequestAuth.Inherit;
-        if (user is not null)
+        private string DefaultMethod(RequestBody body)
         {
-            var separator = user.IndexOf(':');
-            var name = separator < 0 ? user : user[..separator];
-            var password = separator < 0 ? string.Empty : user[(separator + 1)..];
-            auth = digest ? new DigestAuth(name, password) : new BasicAuth(name, password);
+            if (_head)
+            {
+                return "HEAD";
+            }
+
+            return body.Type != BodyType.None ? "POST" : "GET";
         }
-        else if (headers.FirstOrDefault(h => string.Equals(h.Key, "Authorization", StringComparison.OrdinalIgnoreCase)) is { } authorization)
+
+        private RequestBody Body()
         {
-            // A plain Bearer or Basic header becomes the matching auth, so the editor shows it.
+            if (_form.Count > 0)
+            {
+                if (_data.Count > 0)
+                {
+                    _warnings.Add("Skipped the -d data: the command also sends a multipart (-F) body.");
+                }
+
+                return RequestBody.WithFields(BodyType.Form, _form);
+            }
+
+            if (_data.Count == 0)
+            {
+                return RequestBody.None;
+            }
+
+            var contentType = _headers.LastOrDefault(h => string.Equals(h.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))?.Value;
+            return DataBody(_data, contentType, _json, _warnings);
+        }
+
+        /// <summary>The auth -u sets, or that a plain Bearer or Basic header becomes (so the editor shows it).</summary>
+        private RequestAuth Auth()
+        {
+            if (_user is not null)
+            {
+                var separator = _user.IndexOf(':');
+                var name = separator < 0 ? _user : _user[..separator];
+                var password = separator < 0 ? string.Empty : _user[(separator + 1)..];
+                return _digest ? new DigestAuth(name, password) : new BasicAuth(name, password);
+            }
+
+            if (_headers.FirstOrDefault(h => string.Equals(h.Key, "Authorization", StringComparison.OrdinalIgnoreCase)) is not { } authorization)
+            {
+                return RequestAuth.Inherit;
+            }
+
             var value = authorization.Value;
+            RequestAuth? auth = null;
             if (value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             {
                 auth = new BearerAuth(value[7..].Trim());
-                headers.Remove(authorization);
             }
             else if (value.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase) && DecodeBasic(value[6..].Trim()) is { } basic)
             {
                 auth = new BasicAuth(basic.Name, basic.Password);
-                headers.Remove(authorization);
             }
+
+            if (auth is null)
+            {
+                return RequestAuth.Inherit;
+            }
+
+            _headers.Remove(authorization);
+            return auth;
         }
-
-        var methodName = method ?? (head ? "HEAD" : body.Type != BodyType.None ? "POST" : "GET");
-        if (!RequestMethods.TryParse(methodName, out var requestMethod))
-        {
-            return new Error(ErrorCodes.InvalidRequest, $"Dynpost doesn't support the {methodName} method.");
-        }
-
-        var request = new HttpRequestDefinition(
-            RequestName(requestMethod, baseUrl),
-            requestMethod,
-            baseUrl,
-            query,
-            InterchangeText.WithoutImpliedContentType(headers, body.Type),
-            auth,
-            body)
-        {
-            Settings = settings,
-        };
-        request = request with { PathParams = PathParameters.Sync(request.Url, []) };
-
-        var errors = request.Validate();
-        return errors.Count > 0
-            ? new Error(ErrorCodes.InvalidRequest, string.Join(" ", errors))
-            : new ParsedCurl(request, warnings);
     }
 
     public string Write(CurlCommand command, CurlShell shell)
@@ -346,62 +412,7 @@ public sealed class CurlConverter : ICurlConverter
             parts.Add($"-u {Quote($"{user.Name}:{user.Password}", shell)}");
         }
 
-        switch (command.Body)
-        {
-            case CurlTextBody text:
-                parts.Add($"--data-raw {Quote(text.Text, shell)}");
-                break;
-            case CurlFileBody file:
-                parts.Add($"--data-binary {Quote("@" + file.Path, shell)}");
-                break;
-            case CurlUrlEncodedBody fields:
-                foreach (var field in fields.Fields)
-                {
-                    parts.Add(field.Encode
-                        ? $"--data-urlencode {Quote($"{field.Name}={field.Value}", shell)}"
-                        : $"--data-raw {Quote($"{field.Name}={field.Value}", shell)}");
-                }
-
-                break;
-            case CurlFormBody fields:
-                foreach (var field in fields.Fields)
-                {
-                    var spec = new StringBuilder(field.Name).Append('=');
-                    if (field.IsFile)
-                    {
-                        spec.Append('@').Append(field.Value);
-                        if (field.ContentType.Length > 0)
-                        {
-                            spec.Append(";type=").Append(field.ContentType);
-                        }
-
-                        if (field.FileName.Length > 0)
-                        {
-                            spec.Append(";filename=").Append(field.FileName);
-                        }
-
-                        parts.Add($"-F {Quote(spec.ToString(), shell)}");
-                    }
-                    else
-                    {
-                        // --form-string sends the value as written, even when it starts with @ or <.
-                        spec.Append(field.Value);
-                        if (field.ContentType.Length > 0)
-                        {
-                            spec.Append(";type=").Append(field.ContentType);
-                            parts.Add($"-F {Quote(spec.ToString(), shell)}");
-                        }
-                        else
-                        {
-                            parts.Add($"--form-string {Quote(spec.ToString(), shell)}");
-                        }
-                    }
-                }
-
-                break;
-            case null:
-                break;
-        }
+        AddBody(parts, command.Body, shell);
 
         if (command.FollowRedirects)
         {
@@ -430,6 +441,60 @@ public sealed class CurlConverter : ICurlConverter
             _ => " \\\n  ",
         };
         return string.Join(continuation, parts);
+    }
+
+    private static void AddBody(List<string> parts, CurlBody? body, CurlShell shell)
+    {
+        switch (body)
+        {
+            case CurlTextBody text:
+                parts.Add($"--data-raw {Quote(text.Text, shell)}");
+                break;
+            case CurlFileBody file:
+                parts.Add($"--data-binary {Quote("@" + file.Path, shell)}");
+                break;
+            case CurlUrlEncodedBody fields:
+                parts.AddRange(fields.Fields.Select(field => field.Encode
+                    ? $"--data-urlencode {Quote($"{field.Name}={field.Value}", shell)}"
+                    : $"--data-raw {Quote($"{field.Name}={field.Value}", shell)}"));
+                break;
+            case CurlFormBody fields:
+                parts.AddRange(fields.Fields.Select(field => FormOption(field, shell)));
+                break;
+            case null:
+                break;
+        }
+    }
+
+    /// <summary>The -F (or --form-string) option that sends a multipart field.</summary>
+    private static string FormOption(FormField field, CurlShell shell)
+    {
+        var spec = new StringBuilder(field.Name).Append('=');
+        if (field.IsFile)
+        {
+            spec.Append('@').Append(field.Value);
+            AppendOption(spec, "type", field.ContentType);
+            AppendOption(spec, "filename", field.FileName);
+            return $"-F {Quote(spec.ToString(), shell)}";
+        }
+
+        // --form-string sends the value as written, even when it starts with @ or <.
+        spec.Append(field.Value);
+        if (field.ContentType.Length == 0)
+        {
+            return $"--form-string {Quote(spec.ToString(), shell)}";
+        }
+
+        AppendOption(spec, "type", field.ContentType);
+        return $"-F {Quote(spec.ToString(), shell)}";
+    }
+
+    private static void AppendOption(StringBuilder spec, string name, string value)
+    {
+        if (value.Length > 0)
+        {
+            spec.Append(';').Append(name).Append('=').Append(value);
+        }
     }
 
     /// <summary>Quotes a word for <paramref name="shell"/> so it reaches curl exactly as given.</summary>
@@ -462,19 +527,7 @@ public sealed class CurlConverter : ICurlConverter
     {
         if (data.Count == 1 && data[0].Kind is "data" or "binary" && data[0].Value.StartsWith('@'))
         {
-            var path = data[0].Value[1..];
-            if (path == "-")
-            {
-                warnings.Add("Skipped the body read from standard input (@-).");
-                return RequestBody.None;
-            }
-
-            if (data[0].Kind == "data")
-            {
-                warnings.Add($"The body is sent from {path} as is; curl's -d @file would also drop its line breaks.");
-            }
-
-            return new RequestBody(BodyType.Binary, path);
+            return FileBody(data[0].Kind, data[0].Value[1..], warnings);
         }
 
         var mediaType = InterchangeText.MediaType(contentType);
@@ -482,29 +535,44 @@ public sealed class CurlConverter : ICurlConverter
             || (!json && (mediaType.Length == 0 || mediaType == "application/x-www-form-urlencoded") && data.All(d => LooksUrlEncoded(d.Value)));
         if (urlEncoded)
         {
-            var fields = new List<FormField>();
-            foreach (var (kind, value) in data)
-            {
-                if (kind == "urlencode")
-                {
-                    var separator = value.IndexOf('=');
-                    fields.Add(separator < 0
-                        ? new FormField(string.Empty, value, Encode: true)
-                        : new FormField(value[..separator], value[(separator + 1)..], Encode: true));
-                }
-                else
-                {
-                    fields.AddRange(UrlEncodedPairs(value));
-                }
-            }
-
-            return RequestBody.WithFields(BodyType.UrlEncoded, fields);
+            return RequestBody.WithFields(BodyType.UrlEncoded, data.SelectMany(d => UrlEncodedFields(d.Kind, d.Value)).ToList());
         }
 
         // Several -d are joined with '&', as curl does.
         var text = string.Join('&', data.Select(d => d.Value));
         var type = json || InterchangeText.IsJson(mediaType) ? BodyType.Json : BodyType.Text;
         return new RequestBody(type, text);
+    }
+
+    /// <summary>The body -d @file or --data-binary @file sends.</summary>
+    private static RequestBody FileBody(string kind, string path, List<string> warnings)
+    {
+        if (path == "-")
+        {
+            warnings.Add("Skipped the body read from standard input (@-).");
+            return RequestBody.None;
+        }
+
+        if (kind == "data")
+        {
+            warnings.Add($"The body is sent from {path} as is; curl's -d @file would also drop its line breaks.");
+        }
+
+        return new RequestBody(BodyType.Binary, path);
+    }
+
+    /// <summary>The fields of one -d or --data-urlencode value.</summary>
+    private static IEnumerable<FormField> UrlEncodedFields(string kind, string value)
+    {
+        if (kind != "urlencode")
+        {
+            return UrlEncodedPairs(value);
+        }
+
+        var separator = value.IndexOf('=');
+        return separator < 0
+            ? [new FormField(string.Empty, value, Encode: true)]
+            : [new FormField(value[..separator], value[(separator + 1)..], Encode: true)];
     }
 
     private static bool LooksUrlEncoded(string value) =>
@@ -575,6 +643,145 @@ public sealed class CurlConverter : ICurlConverter
         return name.Length > 80 ? name[..80] : name;
     }
 
+    /// <summary>Reads the cmd character (or quoted text) at <paramref name="i"/> into the word; true: the word goes on.</summary>
+    private static bool ReadCmd(string text, ref int i, StringBuilder current)
+    {
+        var c = text[i];
+        if (c == '^' && i + 1 < text.Length)
+        {
+            current.Append(text[++i]);
+        }
+        else if (c == '"')
+        {
+            i++;
+            while (i < text.Length && text[i] != '"')
+            {
+                if (IsCmdEscape(text, i))
+                {
+                    i++;
+                }
+
+                current.Append(text[i]);
+                i++;
+            }
+
+            if (i >= text.Length)
+            {
+                throw new FormatException("a double quote isn't closed.");
+            }
+        }
+        else
+        {
+            current.Append(c);
+        }
+
+        return true;
+    }
+
+    /// <summary>Whether the character at <paramref name="i"/> in a cmd quote escapes the next one (\" or ^x).</summary>
+    private static bool IsCmdEscape(string text, int i) =>
+        i + 1 < text.Length && (text[i] == '^' || (text[i] == '\\' && text[i + 1] == '"'));
+
+    /// <summary>
+    /// Reads the POSIX shell character (or quoted text) at <paramref name="i"/> into the word;
+    /// false when it was a line continuation before the word started.
+    /// </summary>
+    private static bool ReadPosix(string text, ref int i, StringBuilder current)
+    {
+        var c = text[i];
+        switch (c)
+        {
+            case '\\' when i + 1 < text.Length:
+                i++;
+                if (text[i] != '\n')
+                {
+                    current.Append(text[i]);
+                    return true;
+                }
+
+                return current.Length > 0;
+            case '\'':
+                var end = text.IndexOf('\'', i + 1);
+                if (end < 0)
+                {
+                    throw new FormatException("a single quote isn't closed.");
+                }
+
+                current.Append(text, i + 1, end - i - 1);
+                i = end;
+                return true;
+            case '$' when i + 1 < text.Length && text[i + 1] == '\'':
+                i = ReadAnsiQuoted(text, i + 2, current);
+                return true;
+            case '"':
+                i = ReadDoubleQuoted(text, i + 1, current);
+                return true;
+            default:
+                current.Append(c);
+                return true;
+        }
+    }
+
+    /// <summary>Reads a <c>$'…'</c> quote's text from <paramref name="i"/>; returns the closing quote's index.</summary>
+    private static int ReadAnsiQuoted(string text, int i, StringBuilder current)
+    {
+        while (i < text.Length && text[i] != '\'')
+        {
+            if (text[i] == '\\' && i + 1 < text.Length)
+            {
+                i++;
+                current.Append(text[i] switch
+                {
+                    'n' => '\n',
+                    't' => '\t',
+                    'r' => '\r',
+                    '0' => '\0',
+                    var other => other,
+                });
+            }
+            else
+            {
+                current.Append(text[i]);
+            }
+
+            i++;
+        }
+
+        if (i >= text.Length)
+        {
+            throw new FormatException("a $'…' quote isn't closed.");
+        }
+
+        return i;
+    }
+
+    /// <summary>Reads a POSIX double quote's text from <paramref name="i"/>; returns the closing quote's index.</summary>
+    private static int ReadDoubleQuoted(string text, int i, StringBuilder current)
+    {
+        while (i < text.Length && text[i] != '"')
+        {
+            if (text[i] == '\\' && i + 1 < text.Length && text[i + 1] is '"' or '\\' or '$' or '`' or '\n')
+            {
+                i++;
+                if (text[i] == '\n')
+                {
+                    i++;
+                    continue;
+                }
+            }
+
+            current.Append(text[i]);
+            i++;
+        }
+
+        if (i >= text.Length)
+        {
+            throw new FormatException("a double quote isn't closed.");
+        }
+
+        return i;
+    }
+
     /// <summary>
     /// Splits a command into words like a shell would: POSIX quotes and escapes, or (when the
     /// command uses <c>^</c> line breaks or escapes) Windows cmd's, with line continuations of
@@ -608,126 +815,7 @@ public sealed class CurlConverter : ICurlConverter
                 continue;
             }
 
-            inWord = true;
-            if (cmd)
-            {
-                if (c == '^' && i + 1 < text.Length)
-                {
-                    current.Append(text[++i]);
-                }
-                else if (c == '"')
-                {
-                    i++;
-                    while (i < text.Length && text[i] != '"')
-                    {
-                        if (text[i] == '\\' && i + 1 < text.Length && text[i + 1] == '"')
-                        {
-                            i++;
-                        }
-                        else if (text[i] == '^' && i + 1 < text.Length)
-                        {
-                            i++;
-                        }
-
-                        current.Append(text[i]);
-                        i++;
-                    }
-
-                    if (i >= text.Length)
-                    {
-                        throw new FormatException("a double quote isn't closed.");
-                    }
-                }
-                else
-                {
-                    current.Append(c);
-                }
-
-                continue;
-            }
-
-            switch (c)
-            {
-                case '\\' when i + 1 < text.Length:
-                    if (text[i + 1] != '\n')
-                    {
-                        current.Append(text[i + 1]);
-                    }
-                    else if (current.Length == 0)
-                    {
-                        inWord = false;
-                    }
-
-                    i++;
-                    break;
-                case '\'':
-                    var end = text.IndexOf('\'', i + 1);
-                    if (end < 0)
-                    {
-                        throw new FormatException("a single quote isn't closed.");
-                    }
-
-                    current.Append(text, i + 1, end - i - 1);
-                    i = end;
-                    break;
-                case '$' when i + 1 < text.Length && text[i + 1] == '\'':
-                    i += 2;
-                    while (i < text.Length && text[i] != '\'')
-                    {
-                        if (text[i] == '\\' && i + 1 < text.Length)
-                        {
-                            i++;
-                            current.Append(text[i] switch
-                            {
-                                'n' => '\n',
-                                't' => '\t',
-                                'r' => '\r',
-                                '0' => '\0',
-                                var other => other,
-                            });
-                        }
-                        else
-                        {
-                            current.Append(text[i]);
-                        }
-
-                        i++;
-                    }
-
-                    if (i >= text.Length)
-                    {
-                        throw new FormatException("a $'…' quote isn't closed.");
-                    }
-
-                    break;
-                case '"':
-                    i++;
-                    while (i < text.Length && text[i] != '"')
-                    {
-                        if (text[i] == '\\' && i + 1 < text.Length && text[i + 1] is '"' or '\\' or '$' or '`' or '\n')
-                        {
-                            i++;
-                            if (text[i] == '\n')
-                            {
-                                i++;
-                                continue;
-                            }
-                        }
-
-                        current.Append(text[i]);
-                        i++;
-                    }
-
-                    if (i >= text.Length)
-                    {
-                        throw new FormatException("a double quote isn't closed.");
-                    }
-
-                    break;
-                default:
-                    current.Append(c);
-                    break;
-            }
+            inWord = cmd ? ReadCmd(text, ref i, current) : ReadPosix(text, ref i, current);
         }
 
         if (inWord)

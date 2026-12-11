@@ -64,46 +64,66 @@ public sealed class FolderRunBodyReader : IRunBodyReader
         }
 
         var result = new List<RunBodyFile>(files.Count);
-        long total = 0;
+        var total = new ReadTotal();
         foreach (var file in files)
         {
-            var path = folder.Combine(file.Name);
-            string? text = null;
-            try
+            var read = await ReadFileAsync(file, folder.Combine(file.Name), readText, shown, total, cancellationToken);
+            if (!read.IsSuccess)
             {
-                if (file.Length > MaxFileBytes)
-                {
-                    return new Error(ErrorCodes.InvalidFile, $"The body file '{path}' is larger than 10 MB.");
-                }
-
-                if (readText)
-                {
-                    total += file.Length;
-                    if (total > MaxTotalBytes)
-                    {
-                        return new Error(ErrorCodes.InvalidFile, $"The files of {shown} add up to more than 200 MB.");
-                    }
-
-                    text = await File.ReadAllTextAsync(file.FullName, StrictUtf8, cancellationToken);
-                }
-                else if (!CanOpen(file))
-                {
-                    return new Error(ErrorCodes.Io, $"Could not read the body file '{path}'.");
-                }
-            }
-            catch (DecoderFallbackException)
-            {
-                return new Error(ErrorCodes.InvalidFile, $"The body file '{path}' is not UTF-8 text.");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return new Error(ErrorCodes.Io, $"Could not read the body file '{path}': {ex.Message}");
+                return read.Error!;
             }
 
-            result.Add(new RunBodyFile(path, text));
+            result.Add(read.Value);
         }
 
         return result;
+    }
+
+    /// <summary>The bytes of text read so far.</summary>
+    private sealed class ReadTotal
+    {
+        public long Bytes { get; set; }
+    }
+
+    /// <summary>A body file, with its text when <paramref name="readText"/>, or checked that it can be opened.</summary>
+    private static async Task<Result<RunBodyFile>> ReadFileAsync(
+        FileInfo file,
+        WorkspacePath path,
+        bool readText,
+        string shown,
+        ReadTotal total,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (file.Length > MaxFileBytes)
+            {
+                return new Error(ErrorCodes.InvalidFile, $"The body file '{path}' is larger than 10 MB.");
+            }
+
+            if (!readText)
+            {
+                return CanOpen(file)
+                    ? new RunBodyFile(path, null)
+                    : new Error(ErrorCodes.Io, $"Could not read the body file '{path}'.");
+            }
+
+            total.Bytes += file.Length;
+            if (total.Bytes > MaxTotalBytes)
+            {
+                return new Error(ErrorCodes.InvalidFile, $"The files of {shown} add up to more than 200 MB.");
+            }
+
+            return new RunBodyFile(path, await File.ReadAllTextAsync(file.FullName, StrictUtf8, cancellationToken));
+        }
+        catch (DecoderFallbackException)
+        {
+            return new Error(ErrorCodes.InvalidFile, $"The body file '{path}' is not UTF-8 text.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new Error(ErrorCodes.Io, $"Could not read the body file '{path}': {ex.Message}");
+        }
     }
 
     private static bool CanOpen(FileInfo file)

@@ -221,7 +221,7 @@ public sealed class LoopbackAuthorizationBrowser : IAuthorizationBrowser
         }
 
         var queryStart = target?.IndexOf('?') ?? -1;
-        var targetPath = target is null ? null : queryStart < 0 ? target : target[..queryStart];
+        var targetPath = queryStart < 0 ? target : target![..queryStart];
         if (targetPath != path)
         {
             await RespondAsync(stream, "404 Not Found", "Not found.", cancellationToken);
@@ -298,9 +298,7 @@ public sealed class LoopbackAuthorizationBrowser : IAuthorizationBrowser
 
     private static void OpenInSystemBrowser(Uri url)
     {
-        var start = OperatingSystem.IsWindows()
-            ? new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }
-            : new ProcessStartInfo(OperatingSystem.IsMacOS() ? "open" : "xdg-open") { ArgumentList = { url.AbsoluteUri } };
+        var start = About.SystemWebBrowser.StartInfo(url);
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("No program could be started to open the URL.");
     }

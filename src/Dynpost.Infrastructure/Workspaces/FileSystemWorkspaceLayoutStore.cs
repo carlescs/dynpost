@@ -64,9 +64,10 @@ public sealed partial class FileSystemWorkspaceLayoutStore : IWorkspaceLayoutSto
             // Match the file's line endings (git checks files out with CRLF on Windows), so the
             // change is one line.
             var newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            var separator = text.Length == 0 || text.EndsWith('\n') ? string.Empty : newline;
             var updated = LayoutLine().IsMatch(text)
                 ? LayoutLine().Replace(text, line, 1)
-                : text + (text.Length == 0 || text.EndsWith('\n') ? string.Empty : newline) + line + newline;
+                : text + separator + line + newline;
             await WriteIfChangedAsync(fullPath, updated, cancellationToken);
             return Unit.Value;
         }
@@ -169,93 +170,106 @@ public sealed partial class FileSystemWorkspaceLayoutStore : IWorkspaceLayoutSto
 
     public async Task<Result<LegacyLayoutScan>> ScanLegacyAsync(string root, CancellationToken cancellationToken = default)
     {
-        var requests = new List<WorkspacePath>();
-        var plans = new List<WorkspacePath>();
-        var empty = new List<WorkspacePath>();
+        var scanner = new LegacyScanner(root, _directoryExists, cancellationToken);
         try
         {
-            await ScanAsync(WorkspacePath.Root, root);
+            await scanner.ScanAsync(WorkspacePath.Root, root);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return new Error(ErrorCodes.Io, $"Could not look through the workspace folder: {ex.Message}");
         }
 
-        return new LegacyLayoutScan(requests, plans, empty);
+        return new LegacyLayoutScan(scanner.Requests, scanner.Plans, scanner.Empty);
+    }
 
-        // Returns whether the folder holds any file other than OS clutter, at any depth. The folder
-        // is read at its path on disk; the workspace path names it as the app does, which differs
-        // for an area folder spelled in another case (see AreaFolderName).
-        async Task<bool> ScanAsync(WorkspacePath folder, string fullPath)
+    /// <summary>Looks through a workspace for files and folders that are out of place in the current layout.</summary>
+    private sealed class LegacyScanner(string root, Func<string, bool> directoryExists, CancellationToken cancellationToken)
+    {
+        public List<WorkspacePath> Requests { get; } = [];
+
+        public List<WorkspacePath> Plans { get; } = [];
+
+        public List<WorkspacePath> Empty { get; } = [];
+
+        /// <summary>
+        /// Returns whether the folder holds any file other than OS clutter, at any depth. The folder
+        /// is read at its path on disk; the workspace path names it as the app does, which differs
+        /// for an area folder spelled in another case (see AreaFolderName).
+        /// </summary>
+        public async Task<bool> ScanAsync(WorkspacePath folder, string fullPath)
         {
             var holdsFiles = false;
-            var directory = new DirectoryInfo(fullPath);
-            var infos = directory.EnumerateFileSystemInfos().OrderBy(i => i.Name, StringComparer.Ordinal).ToList();
+            var infos = new DirectoryInfo(fullPath).EnumerateFileSystemInfos().OrderBy(i => i.Name, StringComparer.Ordinal).ToList();
             foreach (var info in infos)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!WorkspacePath.TryParse(info.Name, out var parsed) || parsed.Value != info.Name)
-                {
-                    holdsFiles = true;
-                    continue;
-                }
-
-                if (info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                {
-                    holdsFiles = true;
-                    continue;
-                }
-
-                var path = folder.IsRoot && info is DirectoryInfo && AreaFolderName(root, info.Name, infos, _directoryExists) is { } area
-                    ? WorkspacePath.Root.Combine(area)
-                    : folder.Combine(info.Name);
-                if (info is DirectoryInfo)
-                {
-                    if (info.Name.StartsWith('.')
-                        || (folder.IsRoot && string.Equals(info.Name, WorkspaceLayout.EnvironmentsFolder, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        holdsFiles = true;
-                        continue;
-                    }
-
-                    var childHoldsFiles = await ScanAsync(path, info.FullName);
-                    holdsFiles |= childHoldsFiles;
-                    if (!childHoldsFiles && !IsInArea(path))
-                    {
-                        empty.Add(path);
-                    }
-
-                    continue;
-                }
-
-                if (!WorkspaceLayout.IsClutterFile(info.Name))
-                {
-                    holdsFiles = true;
-                }
-
-                if (WorkspaceLayout.IsRunPlanFileName(info.Name))
-                {
-                    if (!WorkspaceLayout.IsRunPlanPath(path))
-                    {
-                        plans.Add(path);
-                    }
-                }
-                else if (string.Equals(info.Name, WorkspaceLayout.FolderDefaultsFile, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!IsInArea(path.Parent, WorkspaceLayout.RequestsRoot))
-                    {
-                        requests.Add(path);
-                    }
-                }
-                else if (WorkspaceLayout.IsRequestFile(folder, info.Name)
-                    && !WorkspaceLayout.IsRequestPath(path)
-                    && await LooksLikeRequestAsync(info.FullName, cancellationToken))
-                {
-                    requests.Add(path);
-                }
+                holdsFiles |= await ScanEntryAsync(folder, info, infos);
             }
 
             return holdsFiles;
+        }
+
+        /// <summary>Records one entry of a folder; returns whether it is (or holds) a file that counts.</summary>
+        private async Task<bool> ScanEntryAsync(WorkspacePath folder, FileSystemInfo info, List<FileSystemInfo> siblings)
+        {
+            if (!WorkspacePath.TryParse(info.Name, out var parsed) || parsed.Value != info.Name)
+            {
+                return true;
+            }
+
+            if (info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return true;
+            }
+
+            if (info is not DirectoryInfo)
+            {
+                return await ScanFileAsync(folder, folder.Combine(info.Name), info);
+            }
+
+            var path = folder.IsRoot && AreaFolderName(root, info.Name, siblings, directoryExists) is { } area
+                ? WorkspacePath.Root.Combine(area)
+                : folder.Combine(info.Name);
+            if (info.Name.StartsWith('.')
+                || (folder.IsRoot && string.Equals(info.Name, WorkspaceLayout.EnvironmentsFolder, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            var childHoldsFiles = await ScanAsync(path, info.FullName);
+            if (!childHoldsFiles && !IsInArea(path))
+            {
+                Empty.Add(path);
+            }
+
+            return childHoldsFiles;
+        }
+
+        private async Task<bool> ScanFileAsync(WorkspacePath folder, WorkspacePath path, FileSystemInfo info)
+        {
+            if (WorkspaceLayout.IsRunPlanFileName(info.Name))
+            {
+                if (!WorkspaceLayout.IsRunPlanPath(path))
+                {
+                    Plans.Add(path);
+                }
+            }
+            else if (string.Equals(info.Name, WorkspaceLayout.FolderDefaultsFile, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!IsInArea(path.Parent, WorkspaceLayout.RequestsRoot))
+                {
+                    Requests.Add(path);
+                }
+            }
+            else if (WorkspaceLayout.IsRequestFile(folder, info.Name)
+                && !WorkspaceLayout.IsRequestPath(path)
+                && await LooksLikeRequestAsync(info.FullName, cancellationToken))
+            {
+                Requests.Add(path);
+            }
+
+            return !WorkspaceLayout.IsClutterFile(info.Name);
         }
     }
 

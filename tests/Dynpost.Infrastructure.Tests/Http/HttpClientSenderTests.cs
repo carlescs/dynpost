@@ -726,7 +726,7 @@ public sealed class HttpClientSenderTests
     [Fact]
     public async Task SendAsync_ReusesAKeptAliveConnectionAcrossSends()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var accepted = 0;
@@ -741,34 +741,12 @@ public sealed class HttpClientSenderTests
                 {
                     var client = await listener.AcceptTcpClientAsync(stop.Token);
                     Interlocked.Increment(ref accepted);
-                    connections.Add(Task.Run(async () =>
-                    {
-                        using (client)
-                        {
-                            var stream = client.GetStream();
-                            var buffer = new byte[4096];
-                            var received = new StringBuilder();
-                            while (true)
-                            {
-                                var read = await stream.ReadAsync(buffer, stop.Token);
-                                if (read == 0)
-                                {
-                                    return;
-                                }
-
-                                received.Append(Encoding.ASCII.GetString(buffer, 0, read));
-                                while (received.ToString().IndexOf("\r\n\r\n", StringComparison.Ordinal) is var end and >= 0)
-                                {
-                                    received.Remove(0, end + 4);
-                                    await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"), stop.Token);
-                                }
-                            }
-                        }
-                    }));
+                    connections.Add(Task.Run(() => AnswerKeptAliveAsync(client, stop.Token)));
                 }
             }
             catch (OperationCanceledException)
             {
+                // The test is over: stop accepting connections.
             }
         });
 
@@ -791,6 +769,27 @@ public sealed class HttpClientSenderTests
             stop.Cancel();
             listener.Stop();
             await serving;
+        }
+    }
+
+    /// <summary>Answers every request on the connection with a kept-alive 200 until the client closes it.</summary>
+    private static async Task AnswerKeptAliveAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        using (client)
+        {
+            var stream = client.GetStream();
+            var buffer = new byte[4096];
+            var received = new StringBuilder();
+            int read;
+            while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                received.Append(Encoding.ASCII.GetString(buffer, 0, read));
+                while (received.ToString().IndexOf("\r\n\r\n", StringComparison.Ordinal) is var end and >= 0)
+                {
+                    received.Remove(0, end + 4);
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"), cancellationToken);
+                }
+            }
         }
     }
 

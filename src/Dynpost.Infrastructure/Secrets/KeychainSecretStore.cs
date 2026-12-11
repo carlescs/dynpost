@@ -70,6 +70,40 @@ public sealed class KeychainSecretStore(IKeychain keychain) : ISecretStore
         return secrets;
     }
 
+    /// <summary>Sets the values that changed in the keychain and deletes those that are gone.</summary>
+    private async Task<Result<Unit>> StoreChangesAsync(
+        string root,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> previous,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> secrets,
+        CancellationToken cancellationToken)
+    {
+        var changed = secrets.SelectMany(entry => entry.Value
+            .Where(value => previous.GetValueOrDefault(entry.Key)?.GetValueOrDefault(value.Key) != value.Value)
+            .Select(value => (Id: entry.Key, Name: value.Key, value.Value)));
+        foreach (var (id, name, value) in changed)
+        {
+            var set = await keychain.SetAsync(Account(root, id, name), value, cancellationToken);
+            if (!set.IsSuccess)
+            {
+                return set.Error!;
+            }
+        }
+
+        var removed = previous.SelectMany(entry => entry.Value.Keys
+            .Where(name => secrets.GetValueOrDefault(entry.Key)?.ContainsKey(name) != true)
+            .Select(name => (Id: entry.Key, Name: name)));
+        foreach (var (id, name) in removed)
+        {
+            var deleted = await keychain.DeleteAsync(Account(root, id, name), cancellationToken);
+            if (!deleted.IsSuccess)
+            {
+                return deleted.Error!;
+            }
+        }
+
+        return Unit.Value;
+    }
+
     public async Task<Result<Unit>> SaveAsync(
         string root,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> secrets,
@@ -82,33 +116,10 @@ public sealed class KeychainSecretStore(IKeychain keychain) : ISecretStore
         }
 
         _cache.TryRemove(root, out _);
-        foreach (var (id, values) in secrets)
+        var changed = await StoreChangesAsync(root, previous.Value, secrets, cancellationToken);
+        if (!changed.IsSuccess)
         {
-            foreach (var (name, value) in values)
-            {
-                if (previous.Value.GetValueOrDefault(id)?.GetValueOrDefault(name) == value)
-                {
-                    continue;
-                }
-
-                var set = await keychain.SetAsync(Account(root, id, name), value, cancellationToken);
-                if (!set.IsSuccess)
-                {
-                    return set.Error!;
-                }
-            }
-        }
-
-        foreach (var (id, values) in previous.Value)
-        {
-            foreach (var name in values.Keys.Where(name => secrets.GetValueOrDefault(id)?.ContainsKey(name) != true))
-            {
-                var deleted = await keychain.DeleteAsync(Account(root, id, name), cancellationToken);
-                if (!deleted.IsSuccess)
-                {
-                    return deleted.Error!;
-                }
-            }
+            return changed;
         }
 
         var index = secrets

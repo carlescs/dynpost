@@ -24,37 +24,11 @@ internal static partial class InsomniaFormat
         var resources = document.Arr("resources").Where(r => r.Str("_id") is not null).ToList();
         var children = resources
             .GroupBy(r => r.Str("parentId") ?? string.Empty)
-            .ToDictionary(g => g.Key, g => g.OrderBy(r => r.Get("metaSortKey")?.Text() is { } key && double.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0).ToList());
+            .ToDictionary(g => g.Key, g => g.OrderBy(SortKey).ToList());
 
         var workspaces = resources.Where(r => r.Str("_type") == "workspace").ToList();
         var skipped = new Dictionary<string, int>(StringComparer.Ordinal);
-
-        CollectionFolder Folder(string id, string name)
-        {
-            var folders = new List<CollectionFolder>();
-            var requests = new List<HttpRequestDefinition>();
-            foreach (var resource in children.GetValueOrDefault(id) ?? [])
-            {
-                switch (resource.Str("_type"))
-                {
-                    case "request_group":
-                        folders.Add(Folder(resource.Str("_id")!, resource.Str("name") ?? string.Empty));
-                        break;
-                    case "request":
-                        if (ImportRequest(resource, warnings) is { } request)
-                        {
-                            requests.Add(request);
-                        }
-
-                        break;
-                    case var type when type is "grpc_request" or "websocket_request" or "unit_test_suite" or "unit_test":
-                        skipped[type] = skipped.GetValueOrDefault(type) + 1;
-                        break;
-                }
-            }
-
-            return new CollectionFolder(name, folders, requests);
-        }
+        CollectionFolder Folder(string id, string name) => ImportFolder(id, name, children, skipped, warnings);
 
         CollectionFolder collection;
         if (workspaces.Count == 1)
@@ -82,6 +56,38 @@ internal static partial class InsomniaFormat
 
         var format = $"Insomnia export v{document.Str("__export_format") ?? "4"}";
         return new ParsedCollection(format, new RequestCollection(collection, environments), warnings);
+    }
+
+    private static double SortKey(JsonNode resource) =>
+        resource.Get("metaSortKey")?.Text() is { } key && double.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0;
+
+    /// <summary>The folder of the resources under <paramref name="id"/>, counting those Dynpost skips.</summary>
+    private static CollectionFolder ImportFolder(
+        string id,
+        string name,
+        Dictionary<string, List<JsonNode>> children,
+        Dictionary<string, int> skipped,
+        List<string> warnings)
+    {
+        var folders = new List<CollectionFolder>();
+        var requests = new List<HttpRequestDefinition>();
+        foreach (var resource in children.GetValueOrDefault(id) ?? [])
+        {
+            switch (resource.Str("_type"))
+            {
+                case "request_group":
+                    folders.Add(ImportFolder(resource.Str("_id")!, resource.Str("name") ?? string.Empty, children, skipped, warnings));
+                    break;
+                case "request":
+                    requests.AddRange(ImportRequest(resource, warnings) is { } request ? [request] : []);
+                    break;
+                case var type when type is "grpc_request" or "websocket_request" or "unit_test_suite" or "unit_test":
+                    skipped[type] = skipped.GetValueOrDefault(type) + 1;
+                    break;
+            }
+        }
+
+        return new CollectionFolder(name, folders, requests);
     }
 
     /// <summary>
@@ -269,27 +275,7 @@ internal static partial class InsomniaFormat
             return new RequestBody(BodyType.Binary, fileName);
         }
 
-        var fields = new List<FormField>();
-        foreach (var field in body.Arr("params").Where(p => p.Str("name") is not null))
-        {
-            var enabled = !field.Bool("disabled");
-            if (field.Str("type") == "file")
-            {
-                var path = field.Str("value") ?? field.Str("fileName");
-                if (string.IsNullOrWhiteSpace(path))
-                {
-                    warnings.Add($"Skipped the file field '{field.Str("name")}' of '{owner}': the import has no file path.");
-                    continue;
-                }
-
-                fields.Add(FormField.File(field.Str("name")!, path, field.Str("contentType") ?? string.Empty, enabled: enabled));
-            }
-            else
-            {
-                fields.Add(new FormField(field.Str("name")!, field.Str("value") ?? string.Empty, Enabled: enabled));
-            }
-        }
-
+        var fields = ImportFields(body, owner, warnings);
         switch (InterchangeText.BodyTypeFor(mimeType))
         {
             case BodyType.UrlEncoded:
@@ -297,19 +283,50 @@ internal static partial class InsomniaFormat
             case BodyType.Form:
                 return InterchangeText.FormBody(fields);
             case var type:
-                var text = body.Str("text") ?? string.Empty;
-                if (text.Length == 0)
-                {
-                    if (body.Str("fileName") is { Length: > 0 })
-                    {
-                        warnings.Add($"'{owner}' sends a file as its body, which Dynpost doesn't support; it was imported without a body.");
-                    }
-
-                    return RequestBody.None;
-                }
-
-                return new RequestBody(type, text);
+                return TextBody(body, type, owner, warnings);
         }
+    }
+
+    private static RequestBody TextBody(JsonObject body, BodyType type, string owner, List<string> warnings)
+    {
+        var text = body.Str("text") ?? string.Empty;
+        if (text.Length > 0)
+        {
+            return new RequestBody(type, text);
+        }
+
+        if (body.Str("fileName") is { Length: > 0 })
+        {
+            warnings.Add($"'{owner}' sends a file as its body, which Dynpost doesn't support; it was imported without a body.");
+        }
+
+        return RequestBody.None;
+    }
+
+    /// <summary>A form body's fields; file fields without a path are skipped.</summary>
+    private static List<FormField> ImportFields(JsonObject body, string owner, List<string> warnings)
+    {
+        var fields = new List<FormField>();
+        foreach (var field in body.Arr("params").Where(p => p.Str("name") is not null))
+        {
+            var enabled = !field.Bool("disabled");
+            if (field.Str("type") != "file")
+            {
+                fields.Add(new FormField(field.Str("name")!, field.Str("value") ?? string.Empty, Enabled: enabled));
+                continue;
+            }
+
+            var path = field.Str("value") ?? field.Str("fileName");
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                warnings.Add($"Skipped the file field '{field.Str("name")}' of '{owner}': the import has no file path.");
+                continue;
+            }
+
+            fields.Add(FormField.File(field.Str("name")!, path, field.Str("contentType") ?? string.Empty, enabled: enabled));
+        }
+
+        return fields;
     }
 
     private static RequestBody? ImportGraphqlJson(string? text)

@@ -142,22 +142,12 @@ public sealed class HttpClientSender : IHttpSender, IDisposable
 
     public async Task<Result<HttpResponseData>> SendAsync(OutgoingRequest request, CancellationToken cancellationToken = default)
     {
-        var timings = new ConnectionTimings();
-
-        var settings = request.Settings;
         // The sender's own timeout is the default; a request's setting replaces it (0: none).
-        var limit = settings.Timeout ?? _timeout;
-        var maxRedirects = settings.EffectiveMaxRedirects;
-        var client = settings.EffectiveVerifyTls ? _client : _insecureClient.Value;
-        if (request.ClientCertificate is { } certificate)
+        var limit = request.Settings.Timeout ?? _timeout;
+        var client = ClientForRequest(request);
+        if (!client.IsSuccess)
         {
-            var withCertificate = ClientFor(certificate, settings.EffectiveVerifyTls);
-            if (!withCertificate.IsSuccess)
-            {
-                return withCertificate.Error!;
-            }
-
-            client = withCertificate.Value;
+            return client.Error!;
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -166,115 +156,10 @@ public sealed class HttpClientSender : IHttpSender, IDisposable
             timeout.CancelAfter(limit);
         }
 
-        var jar = request.Cookies is null ? null : ToContainer(request.Cookies);
-        var method = request.Method;
-        var url = request.Url;
-        var body = request.Body;
-        var headers = request.Headers;
-        var redirects = new List<RedirectHop>();
-        var wait = TimeSpan.Zero;
-        long bytesSent = 0;
-        var staleRetries = 0;
-        var digestAnswered = false;
-        var stopwatch = Stopwatch.StartNew();
+        var exchange = new Exchange(request, request.Cookies is null ? null : ToContainer(request.Cookies));
         try
         {
-            while (true)
-            {
-                using var message = CreateMessage(method, url, headers, body, jar, out var error);
-                if (error is not null)
-                {
-                    return error;
-                }
-
-                message.Options.Set(TimingsKey, timings);
-                if (settings.EffectiveHttpVersion == HttpVersionPreference.Http2)
-                {
-                    // HTTP/2 when the server agrees (negotiated during the TLS handshake), else HTTP/1.1.
-                    message.Version = HttpVersion.Version20;
-                    message.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
-                }
-
-                bytesSent += message.Content?.Headers.ContentLength ?? 0;
-                var hopStart = stopwatch.Elapsed;
-                var setupBefore = timings.Setup;
-                var openedBefore = timings.Opened;
-                HttpResponseMessage response;
-                try
-                {
-                    response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-                }
-                catch (HttpRequestException ex) when (staleRetries < MaxStaleConnectionRetries
-                    && timings.Opened == openedBefore
-                    && IsStaleConnectionFailure(ex))
-                {
-                    // The request went out on a pooled connection the other end had already closed:
-                    // nothing was answered, so send it again (as browsers do).
-                    staleRetries++;
-                    bytesSent -= message.Content?.Headers.ContentLength ?? 0;
-                    continue;
-                }
-
-                wait += stopwatch.Elapsed - hopStart - (timings.Setup - setupBefore);
-
-                var responseHeaders = response.Headers
-                    .Concat(response.Content.Headers)
-                    .SelectMany(header => header.Value.Select(value => KeyValuePair.Create(header.Key, value)))
-                    .ToList();
-                StoreCookies(jar, url, responseHeaders);
-
-                if (request.Digest is { } digest
-                    && !digestAnswered
-                    && response.StatusCode == HttpStatusCode.Unauthorized
-                    && DigestChallenge.Parse(responseHeaders
-                        .Where(header => header.Key.Equals("WWW-Authenticate", StringComparison.OrdinalIgnoreCase))
-                        .Select(header => header.Value)) is { IsAnswerable: true } challenge)
-                {
-                    // Send it again, answering the challenge (the 401 isn't reported as a hop).
-                    response.Dispose();
-                    var authorization = challenge.Authorization(
-                        digest,
-                        method,
-                        url.PathAndQuery,
-                        Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
-                        body: challenge.Qop.Contains("auth") || challenge.Qop.Count == 0 ? null : await BodyBytesAsync(method, url, headers, body, timeout.Token));
-                    headers = [.. headers.Where(header => !header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase)), KeyValuePair.Create("Authorization", authorization)];
-                    digestAnswered = true;
-                    continue;
-                }
-
-                if (redirects.Count < maxRedirects && RedirectTarget(response, url) is { } location)
-                {
-                    response.Dispose();
-                    redirects.Add(new RedirectHop(method, url, (int)response.StatusCode, response.ReasonPhrase, location, responseHeaders, stopwatch.Elapsed - hopStart)
-                    {
-                        SentHeaders = SentHeaders(message),
-                    });
-                    (method, body) = RedirectedMethod((int)response.StatusCode, method, body);
-                    // Like HttpClient's own redirects: credentials are not sent on to the new location.
-                    headers = headers.Where(header => !header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase)).ToList();
-                    url = location;
-                    // The new location may challenge again.
-                    digestAnswered = false;
-                    continue;
-                }
-
-                using (response)
-                {
-                    var downloadStart = stopwatch.Elapsed;
-                    var (content, truncated) = await ReadBodyAsync(response.Content, timeout.Token);
-                    stopwatch.Stop();
-
-                    return new HttpResponseData((int)response.StatusCode, response.ReasonPhrase, responseHeaders, content, truncated, stopwatch.Elapsed)
-                    {
-                        Redirects = redirects,
-                        Timings = new ResponseTimings(timings.Dns, timings.Connect, timings.Tls, wait, stopwatch.Elapsed - downloadStart),
-                        Sent = new SentRequest(method, url, SentHeaders(message)) { Parts = SentParts(message.Content) },
-                        Cookies = jar is null ? null : FromContainer(jar),
-                        BytesSent = bytesSent,
-                    };
-                }
-            }
+            return await ExchangeAsync(client.Value, request, exchange, timeout.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -282,12 +167,207 @@ public sealed class HttpClientSender : IHttpSender, IDisposable
         }
         catch (HttpRequestException ex)
         {
-            return HttpErrors.NetworkError(url.Authority, Describe(ex));
+            return HttpErrors.NetworkError(exchange.Url.Authority, Describe(ex));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return new Error(ErrorCodes.Io, $"Could not read a request body file: {ex.Message}");
         }
+    }
+
+    /// <summary>The client for the request's TLS settings and client certificate.</summary>
+    private Result<HttpClient> ClientForRequest(OutgoingRequest request)
+    {
+        var verifyTls = request.Settings.EffectiveVerifyTls;
+        if (request.ClientCertificate is { } certificate)
+        {
+            return ClientFor(certificate, verifyTls);
+        }
+
+        return verifyTls ? _client : _insecureClient.Value;
+    }
+
+    /// <summary>
+    /// What changes while a request is sent: where it goes and what it sends (redirects and Digest
+    /// challenges change them), the hops so far and how long they waited.
+    /// </summary>
+    private sealed class Exchange(OutgoingRequest request, CookieContainer? jar)
+    {
+        public string Method { get; set; } = request.Method;
+
+        public Uri Url { get; set; } = request.Url;
+
+        public OutgoingBody? Body { get; set; } = request.Body;
+
+        public IReadOnlyList<KeyValuePair<string, string>> Headers { get; set; } = request.Headers;
+
+        public CookieContainer? Jar { get; } = jar;
+
+        public List<RedirectHop> Redirects { get; } = [];
+
+        public ConnectionTimings Timings { get; } = new();
+
+        public Stopwatch Stopwatch { get; } = Stopwatch.StartNew();
+
+        public TimeSpan Wait { get; set; }
+
+        public long BytesSent { get; set; }
+
+        public int StaleRetries { get; set; }
+
+        public bool DigestAnswered { get; set; }
+    }
+
+    /// <summary>Sends the request, answering a Digest challenge and following redirects, and reads the final response.</summary>
+    private async Task<Result<HttpResponseData>> ExchangeAsync(HttpClient client, OutgoingRequest request, Exchange exchange, CancellationToken token)
+    {
+        var timings = exchange.Timings;
+        while (true)
+        {
+            using var message = CreateMessage(exchange.Method, exchange.Url, exchange.Headers, exchange.Body, exchange.Jar, out var error);
+            if (error is not null)
+            {
+                return error;
+            }
+
+            message.Options.Set(TimingsKey, timings);
+            if (request.Settings.EffectiveHttpVersion == HttpVersionPreference.Http2)
+            {
+                // HTTP/2 when the server agrees (negotiated during the TLS handshake), else HTTP/1.1.
+                message.Version = HttpVersion.Version20;
+                message.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+            }
+
+            exchange.BytesSent += message.Content?.Headers.ContentLength ?? 0;
+            var hopStart = exchange.Stopwatch.Elapsed;
+            var setupBefore = timings.Setup;
+            var openedBefore = timings.Opened;
+            HttpResponseMessage response;
+            try
+            {
+                response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, token);
+            }
+            catch (HttpRequestException ex) when (exchange.StaleRetries < MaxStaleConnectionRetries
+                && timings.Opened == openedBefore
+                && IsStaleConnectionFailure(ex))
+            {
+                // The request went out on a pooled connection the other end had already closed:
+                // nothing was answered, so send it again (as browsers do).
+                exchange.StaleRetries++;
+                exchange.BytesSent -= message.Content?.Headers.ContentLength ?? 0;
+                continue;
+            }
+
+            exchange.Wait += exchange.Stopwatch.Elapsed - hopStart - (timings.Setup - setupBefore);
+            var responseHeaders = response.Headers
+                .Concat(response.Content.Headers)
+                .SelectMany(header => header.Value.Select(value => KeyValuePair.Create(header.Key, value)))
+                .ToList();
+            StoreCookies(exchange.Jar, exchange.Url, responseHeaders);
+
+            if (await AnswerDigestAsync(request, exchange, response, responseHeaders, token)
+                || FollowRedirect(request, exchange, message, response, responseHeaders, hopStart))
+            {
+                response.Dispose();
+                continue;
+            }
+
+            using (response)
+            {
+                return await ReadResponseAsync(exchange, message, response, responseHeaders, token);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Answers a Digest challenge in a 401 by setting the request's <c>Authorization</c> header
+    /// (the 401 isn't reported as a hop); false when there is none to answer.
+    /// </summary>
+    private static async Task<bool> AnswerDigestAsync(
+        OutgoingRequest request,
+        Exchange exchange,
+        HttpResponseMessage response,
+        List<KeyValuePair<string, string>> responseHeaders,
+        CancellationToken token)
+    {
+        if (request.Digest is not { } digest
+            || exchange.DigestAnswered
+            || response.StatusCode != HttpStatusCode.Unauthorized
+            || DigestChallenge.Parse(responseHeaders
+                .Where(header => header.Key.Equals("WWW-Authenticate", StringComparison.OrdinalIgnoreCase))
+                .Select(header => header.Value)) is not { IsAnswerable: true } challenge)
+        {
+            return false;
+        }
+
+        var body = challenge.Qop.Contains("auth") || challenge.Qop.Count == 0
+            ? null
+            : await BodyBytesAsync(exchange.Method, exchange.Url, exchange.Headers, exchange.Body, token);
+        var authorization = challenge.Authorization(
+            digest,
+            exchange.Method,
+            exchange.Url.PathAndQuery,
+            Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
+            body: body);
+        exchange.Headers = [.. WithoutAuthorization(exchange.Headers), KeyValuePair.Create("Authorization", authorization)];
+        exchange.DigestAnswered = true;
+        return true;
+    }
+
+    /// <summary>Records a redirect as a hop and points the request at its target; false when it isn't one to follow.</summary>
+    private static bool FollowRedirect(
+        OutgoingRequest request,
+        Exchange exchange,
+        HttpRequestMessage message,
+        HttpResponseMessage response,
+        List<KeyValuePair<string, string>> responseHeaders,
+        TimeSpan hopStart)
+    {
+        if (exchange.Redirects.Count >= request.Settings.EffectiveMaxRedirects
+            || RedirectTarget(response, exchange.Url) is not { } location)
+        {
+            return false;
+        }
+
+        var status = (int)response.StatusCode;
+        exchange.Redirects.Add(new RedirectHop(exchange.Method, exchange.Url, status, response.ReasonPhrase, location, responseHeaders, exchange.Stopwatch.Elapsed - hopStart)
+        {
+            SentHeaders = SentHeaders(message),
+        });
+        (exchange.Method, exchange.Body) = RedirectedMethod(status, exchange.Method, exchange.Body);
+        // Like HttpClient's own redirects: credentials are not sent on to the new location.
+        exchange.Headers = WithoutAuthorization(exchange.Headers).ToList();
+        exchange.Url = location;
+        // The new location may challenge again.
+        exchange.DigestAnswered = false;
+        return true;
+    }
+
+    private static IEnumerable<KeyValuePair<string, string>> WithoutAuthorization(IEnumerable<KeyValuePair<string, string>> headers) =>
+        headers.Where(header => !header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Reads the final response's body and reports the exchange.</summary>
+    private async Task<Result<HttpResponseData>> ReadResponseAsync(
+        Exchange exchange,
+        HttpRequestMessage message,
+        HttpResponseMessage response,
+        List<KeyValuePair<string, string>> responseHeaders,
+        CancellationToken token)
+    {
+        var stopwatch = exchange.Stopwatch;
+        var timings = exchange.Timings;
+        var downloadStart = stopwatch.Elapsed;
+        var (content, truncated) = await ReadBodyAsync(response.Content, token);
+        stopwatch.Stop();
+
+        return new HttpResponseData((int)response.StatusCode, response.ReasonPhrase, responseHeaders, content, truncated, stopwatch.Elapsed)
+        {
+            Redirects = exchange.Redirects,
+            Timings = new ResponseTimings(timings.Dns, timings.Connect, timings.Tls, exchange.Wait, stopwatch.Elapsed - downloadStart),
+            Sent = new SentRequest(exchange.Method, exchange.Url, SentHeaders(message)) { Parts = SentParts(message.Content) },
+            Cookies = exchange.Jar is null ? null : FromContainer(exchange.Jar),
+            BytesSent = exchange.BytesSent,
+        };
     }
 
     public void Dispose()
@@ -497,6 +577,43 @@ public sealed class HttpClientSender : IHttpSender, IDisposable
         return toGet ? ("GET", null) : (method, body);
     }
 
+    /// <summary>
+    /// Adds a header to the message or its content; false when it can't be sent. Content headers
+    /// without a body, a <c>Content-Length</c> and a multipart body's <c>Content-Type</c> are left out.
+    /// </summary>
+    private static bool TryAddHeader(HttpRequestMessage message, string name, string value)
+    {
+        if (!IsContentHeader(name))
+        {
+            return message.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        // Content headers need a body; without one there is nothing to describe. HttpClient
+        // computes the length, and multipart bodies need the boundary it generates.
+        if (message.Content is null
+            || name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)
+            || (message.Content is MultipartFormDataContent && name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        message.Content.Headers.Remove(name);
+        return message.Content.Headers.TryAddWithoutValidation(name, value);
+    }
+
+    /// <summary>Adds the jar's cookies for the URL after those the request sets itself.</summary>
+    private static void AddJarCookies(HttpRequestMessage message, CookieContainer? jar, Uri url)
+    {
+        if (jar?.GetCookieHeader(url) is not { Length: > 0 } cookies)
+        {
+            return;
+        }
+
+        var own = message.Headers.TryGetValues("Cookie", out var values) ? string.Join("; ", values) : null;
+        message.Headers.Remove("Cookie");
+        message.Headers.TryAddWithoutValidation("Cookie", own is null ? cookies : $"{own}; {cookies}");
+    }
+
     private static HttpRequestMessage CreateMessage(
         string method,
         Uri url,
@@ -519,28 +636,7 @@ public sealed class HttpClientSender : IHttpSender, IDisposable
         foreach (var (name, value) in headers)
         {
             userAgentSet |= string.Equals(name, "User-Agent", StringComparison.OrdinalIgnoreCase);
-            if (IsContentHeader(name))
-            {
-                if (message.Content is null)
-                {
-                    // Content headers need a body; without one there is nothing to describe.
-                    continue;
-                }
-
-                if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)
-                    || (message.Content is MultipartFormDataContent && name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)))
-                {
-                    // HttpClient computes the length, and multipart bodies need the boundary it generates.
-                    continue;
-                }
-
-                message.Content.Headers.Remove(name);
-                if (!message.Content.Headers.TryAddWithoutValidation(name, value))
-                {
-                    error = new Error(ErrorCodes.InvalidRequest, $"The header '{name}' can't be sent.");
-                }
-            }
-            else if (!message.Headers.TryAddWithoutValidation(name, value))
+            if (!TryAddHeader(message, name, value))
             {
                 error = new Error(ErrorCodes.InvalidRequest, $"The header '{name}' can't be sent.");
             }
@@ -551,14 +647,7 @@ public sealed class HttpClientSender : IHttpSender, IDisposable
             message.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
         }
 
-        if (jar?.GetCookieHeader(url) is { Length: > 0 } cookies)
-        {
-            // Cookies the request sets itself come first; the jar's are added after them.
-            var own = message.Headers.TryGetValues("Cookie", out var values) ? string.Join("; ", values) : null;
-            message.Headers.Remove("Cookie");
-            message.Headers.TryAddWithoutValidation("Cookie", own is null ? cookies : $"{own}; {cookies}");
-        }
-
+        AddJarCookies(message, jar, url);
         return message;
     }
 

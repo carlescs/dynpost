@@ -97,8 +97,11 @@ internal static partial class PostmanFormat
         InterchangeText.RenameVariables(value, InterchangeText.FromPostmanDynamic);
 
     /// <summary>A description is text, or an object with the text in <c>content</c>.</summary>
-    private static string? Description(JsonNode? description) =>
-        (description is JsonObject ? description.Str("content") : description.Text()) is { Length: > 0 } text ? text : null;
+    private static string? Description(JsonNode? description)
+    {
+        var text = description is JsonObject ? description.Str("content") : description.Text();
+        return string.IsNullOrEmpty(text) ? null : text;
+    }
 
     private static HttpRequestDefinition? ImportRequest(string name, JsonNode request, RequestAuth inherited, List<string> warnings)
     {
@@ -340,18 +343,14 @@ internal static partial class PostmanFormat
             var contentType = field.Str("contentType") ?? string.Empty;
             if (field.Str("type") == "file")
             {
-                // Postman keeps several files of one field as an array of paths.
-                var paths = field["src"] is JsonArray array
-                    ? array.Select(item => item is JsonValue value && value.TryGetValue<string>(out var path) ? path : null).ToList()
-                    : [field.Str("src") ?? field.Str("fileName")];
-                paths = paths.Where(path => !string.IsNullOrWhiteSpace(path)).ToList();
+                var paths = FilePaths(field);
                 if (paths.Count == 0)
                 {
                     warnings.Add($"Skipped the file field '{key}' of '{owner}': the import has no file path.");
                     continue;
                 }
 
-                result.AddRange(paths.Select(path => FormField.File(key, path!, contentType, enabled: enabled)));
+                result.AddRange(paths.Select(path => FormField.File(key, path, contentType, enabled: enabled)));
             }
             else
             {
@@ -360,6 +359,15 @@ internal static partial class PostmanFormat
         }
 
         return result;
+    }
+
+    /// <summary>A file field's paths: Postman keeps several files of one field as an array.</summary>
+    private static List<string> FilePaths(JsonNode field)
+    {
+        IEnumerable<string?> paths = field["src"] is JsonArray array
+            ? array.Select(item => item is JsonValue value && value.TryGetValue<string>(out var path) ? path : null)
+            : [field.Str("src") ?? field.Str("fileName")];
+        return paths.Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path!).ToList();
     }
 
     // ---- Export ----
