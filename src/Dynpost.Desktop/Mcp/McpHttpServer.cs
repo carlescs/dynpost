@@ -30,6 +30,7 @@ internal sealed class McpHttpServer(IServiceProvider services, HostEvents events
     private CancellationTokenSource? _stopping;
     private Task _loop = Task.CompletedTask;
     private byte[] _token = [];
+    private bool _disposed;
 
     public bool IsRunning => _listener?.IsListening == true;
 
@@ -82,9 +83,30 @@ internal sealed class McpHttpServer(IServiceProvider services, HostEvents events
         }
     }
 
+    /// <summary>
+    /// Stops listening without waiting for the accept loop (as <see cref="StopAsync"/> does, before
+    /// a restart): closing the listener ends it, and requests in flight see the cancellation.
+    /// </summary>
     public void Dispose()
     {
-        StopAsync().GetAwaiter().GetResult();
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _lock.Wait();
+        try
+        {
+            _stopping?.Cancel();
+            _listener?.Close();
+            _listener = null;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
         _lock.Dispose();
     }
 

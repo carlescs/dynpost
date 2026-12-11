@@ -130,12 +130,29 @@ internal static partial class OpenApiExportFormat
             item[method] = operation;
         }
 
+        var main = SetServers(operationServers, serverKeys, collection);
+        var document = Document(collection, main, paths, tags, schemes);
+        if (HasVariables(collection.Root))
+        {
+            warnings.Add("Some values use {{variables}}; they are written as they are.");
+        }
+
+        return new ExportOutput(InterchangeText.Write(document), [], warnings);
+    }
+
+    /// <summary>The OpenAPI document: its servers, tags, paths and security schemes.</summary>
+    private static JsonObject Document(
+        RequestCollection collection,
+        string? main,
+        SortedDictionary<string, JsonObject> paths,
+        SortedSet<string> tags,
+        SortedDictionary<string, JsonObject> schemes)
+    {
         var document = new JsonObject
         {
             ["openapi"] = "3.0.3",
             ["info"] = new JsonObject { ["title"] = collection.Root.Name, ["version"] = "1.0.0" },
         };
-        var main = SetServers(operationServers, serverKeys, collection);
         var servers = main is null ? new JsonArray() : Servers(main, collection);
         if (servers.Count > 0)
         {
@@ -156,12 +173,7 @@ internal static partial class OpenApiExportFormat
             };
         }
 
-        if (HasVariables(collection.Root))
-        {
-            warnings.Add("Some values use {{variables}}; they are written as they are.");
-        }
-
-        return new ExportOutput(InterchangeText.Write(document), [], warnings);
+        return document;
     }
 
     private static IEnumerable<(HttpRequestDefinition Request, IReadOnlyList<string> Folders)> Requests(CollectionFolder folder, IReadOnlyList<string> path)

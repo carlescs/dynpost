@@ -1233,7 +1233,12 @@ internal static class JMeterFormat
         /// <summary><c>https://host:8443</c>: the protocol (http by default, https for port 443), the host and a port that isn't the default.</summary>
         public string Origin()
         {
-            var protocol = Protocol.Length > 0 ? Protocol : Port == "443" ? "https" : "http";
+            var protocol = Protocol;
+            if (protocol.Length == 0)
+            {
+                protocol = Port == "443" ? "https" : "http";
+            }
+
             var defaultPort = protocol == "https" ? "443" : "80";
             return Port.Length == 0 || Port == defaultPort ? $"{protocol}://{Domain}" : $"{protocol}://{Domain}:{Port}";
         }

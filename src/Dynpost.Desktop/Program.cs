@@ -88,9 +88,9 @@ internal static class Program
 
         // The app's header is the title bar unless the user chose the system's (read once: the
         // frame can't change while the window is open).
-        var settings = services.GetRequiredService<GetAppSettings>().ExecuteAsync().GetAwaiter().GetResult();
+        var settings = services.GetRequiredService<GetAppSettings>().Execute();
         var tray = services.GetRequiredService<WindowTray>();
-        var appWindow = AppWindow.Create(window, settings.Value?.NativeTitleBar ?? false, tray);
+        var appWindow = AppWindow.Create(window, settings.NativeTitleBar, tray);
 
         var bridge = new PhotinoBridge(window);
         var events = services.GetRequiredService<HostEvents>();

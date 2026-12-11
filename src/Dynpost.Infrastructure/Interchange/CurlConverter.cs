@@ -49,6 +49,13 @@ public sealed class CurlConverter : ICurlConverter
             return new Error(ErrorCodes.InvalidRequest, "Paste a command that starts with 'curl'.");
         }
 
+        var options = ReadOptions(words);
+        return options.IsSuccess ? options.Value.ToRequest() : options.Error!;
+    }
+
+    /// <summary>Applies the command's words after <c>curl</c>; an error when an option's value is missing or invalid.</summary>
+    private static Result<CurlOptions> ReadOptions(List<string> words)
+    {
         var options = new CurlOptions();
         for (var i = 1; i < words.Count; i++)
         {
@@ -61,35 +68,44 @@ public sealed class CurlConverter : ICurlConverter
                 word = word[..eq];
             }
 
-            var index = i;
-            string Arg()
-            {
-                if (inline is not null)
-                {
-                    return inline;
-                }
-
-                if (index + 1 >= words.Count)
-                {
-                    throw new FormatException($"'{words[index]}' needs a value.");
-                }
-
-                return words[++index];
-            }
-
+            var values = new OptionValues(words, i, inline);
             try
             {
-                options.Apply(word, Arg);
+                options.Apply(word, values.Next);
             }
             catch (Exception ex) when (ex is FormatException or OverflowException)
             {
                 return new Error(ErrorCodes.InvalidRequest, $"'{word}' needs a valid value.");
             }
 
-            i = index;
+            i = values.Index;
         }
 
-        return options.ToRequest();
+        return options;
+    }
+
+    /// <summary>
+    /// Reads an option's value: the one written after <c>=</c>, else the next word (and
+    /// <see cref="Index"/> moves past it).
+    /// </summary>
+    private sealed class OptionValues(List<string> words, int index, string? inline)
+    {
+        public int Index { get; private set; } = index;
+
+        public string Next()
+        {
+            if (inline is not null)
+            {
+                return inline;
+            }
+
+            if (Index + 1 >= words.Count)
+            {
+                throw new FormatException($"'{words[Index]}' needs a value.");
+            }
+
+            return words[++Index];
+        }
     }
 
     /// <summary>

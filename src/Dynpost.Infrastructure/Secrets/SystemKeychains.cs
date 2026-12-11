@@ -217,8 +217,7 @@ internal sealed class LibSecretKeychain : IKeychain
 
         try
         {
-            var run = KeychainProcess.RunAsync(Tool, ["lookup", "service", SystemKeychain.Service, "account", "availability-check"], null, CancellationToken.None)
-                .GetAwaiter().GetResult();
+            var run = KeychainProcess.Run(Tool, ["lookup", "service", SystemKeychain.Service, "account", "availability-check"]);
             return run.ExitCode is 0 or 1 && run.Error.Trim().Length == 0;
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
@@ -235,22 +234,39 @@ internal static class KeychainProcess
 
     public sealed record Outcome(int ExitCode, string Output, string Error);
 
-    public static async Task<Outcome> RunAsync(string tool, IReadOnlyList<string> arguments, string? input, CancellationToken cancellationToken)
+    /// <summary>Runs the tool synchronously, with no input: for the availability checks made from synchronous code.</summary>
+    public static Outcome Run(string tool, IReadOnlyList<string> arguments)
     {
-        var start = new ProcessStartInfo(tool)
+        using var process = Process.Start(StartInfo(tool, arguments)) ?? throw new InvalidOperationException($"Could not start {tool}.");
+        process.StandardInput.Close();
+        var output = new StringBuilder();
+        var error = new StringBuilder();
+        process.OutputDataReceived += (_, e) => AppendLine(output, e.Data);
+        process.ErrorDataReceived += (_, e) => AppendLine(error, e.Data);
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        if (!process.WaitForExit(Timeout))
         {
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
+            process.Kill(entireProcessTree: true);
+            return new Outcome(-1, string.Empty, $"{tool} did not answer in time.");
         }
 
-        using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {tool}.");
+        // Waits until the redirected output has been read to its end.
+        process.WaitForExit();
+        return new Outcome(process.ExitCode, output.ToString(), error.ToString());
+    }
+
+    private static void AppendLine(StringBuilder text, string? line)
+    {
+        if (line is not null)
+        {
+            text.AppendLine(line);
+        }
+    }
+
+    public static async Task<Outcome> RunAsync(string tool, IReadOnlyList<string> arguments, string? input, CancellationToken cancellationToken)
+    {
+        using var process = Process.Start(StartInfo(tool, arguments)) ?? throw new InvalidOperationException($"Could not start {tool}.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(Timeout);
         if (input is not null)
@@ -272,5 +288,23 @@ internal static class KeychainProcess
         }
 
         return new Outcome(process.ExitCode, await output, await error);
+    }
+
+    private static ProcessStartInfo StartInfo(string tool, IReadOnlyList<string> arguments)
+    {
+        var start = new ProcessStartInfo(tool)
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return start;
     }
 }

@@ -71,6 +71,34 @@ public sealed class JsonAppSettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Load_ReadsTheSavedSettingsSynchronously()
+    {
+        var file = _temp.Combine("settings.json");
+        await new JsonAppSettingsStore(file).SaveAsync(new AppSettings("/work/a", NativeTitleBar: true));
+
+        Assert.Equal(new AppSettings("/work/a", NativeTitleBar: true), new JsonAppSettingsStore(file).Load());
+    }
+
+    [Fact]
+    public async Task Load_ReadsTheFormerNamesSettingsUntilTheNewFileExists()
+    {
+        var legacy = _temp.Combine("Missive", "settings.json");
+        await new JsonAppSettingsStore(legacy).SaveAsync(new AppSettings("/work/a"));
+
+        Assert.Equal(new AppSettings("/work/a"), new JsonAppSettingsStore(_temp.Combine("Dynpost", "settings.json"), legacy).Load());
+    }
+
+    [Fact]
+    public void Load_WithAMissingOrCorruptFile_LoadsTheDefaults()
+    {
+        var file = _temp.Combine("settings.json");
+        Assert.Equal(AppSettings.Default, new JsonAppSettingsStore(file).Load());
+
+        File.WriteAllText(file, "{ not json");
+        Assert.Equal(AppSettings.Default, new JsonAppSettingsStore(file).Load());
+    }
+
+    [Fact]
     public async Task CorruptFile_LoadsTheDefaults()
     {
         var file = _temp.Combine("settings.json");
