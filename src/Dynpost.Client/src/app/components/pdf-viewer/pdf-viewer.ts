@@ -33,6 +33,8 @@ const GUTTER = 16;
 /** Most pixels one page canvas may hold (WebKit's canvas area limit), and the longest side. */
 const MAX_CANVAS_PIXELS = 16_777_216;
 const MAX_CANVAS_SIDE = 8192;
+/** Ctrl+wheel distance, in CSS px, that moves the zoom one step (about one mouse wheel notch). */
+const WHEEL_STEP = 100;
 
 type Zoom = number | 'page' | 'width';
 
@@ -47,7 +49,8 @@ interface PageSlot {
 /**
  * Renders a PDF with pdf.js: one canvas per page, drawn when it scrolls into view, with a text
  * layer on top so text can be selected and copied. Shows pages at 100% by default. It can be
- * maximized to fill the whole window (Escape restores it).
+ * maximized to fill the whole window (Escape restores it). Ctrl+wheel (or a trackpad pinch) over
+ * it zooms the PDF rather than the whole window.
  */
 @Component({
   selector: 'app-pdf-viewer',
@@ -96,8 +99,17 @@ export class PdfViewer {
   private pdfjs: PdfJs | null = null;
   private slots: PageSlot[] = [];
   private observer: IntersectionObserver | null = null;
+  /** Ctrl+wheel distance not yet turned into a zoom step. */
+  private wheelDelta = 0;
 
   constructor() {
+    // The webview zooms the whole window on Ctrl+wheel unless the event is cancelled, so the
+    // listener is explicitly not passive.
+    const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    const onWheel = (event: WheelEvent) => this.wheel(event);
+    host.addEventListener('wheel', onWheel, { passive: false });
+    this.destroyRef.onDestroy(() => host.removeEventListener('wheel', onWheel));
+
     afterNextRender(() => {
       const element = this.scroller().nativeElement;
       const resize = new ResizeObserver(() => {
@@ -171,6 +183,27 @@ export class PdfViewer {
         ? ZOOM_STEPS.find((step) => step > current + 0.001)
         : [...ZOOM_STEPS].reverse().find((step) => step < current - 0.001);
     if (next) this.zoom.set(next);
+  }
+
+  /** Zooms the PDF one step per mouse wheel notch while Ctrl (or Cmd) is held. */
+  private wheel(event: WheelEvent): void {
+    if (!event.ctrlKey && !event.metaKey) {
+      this.wheelDelta = 0;
+      return;
+    }
+    event.preventDefault();
+    const unit =
+      event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 40
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? 800
+          : 1;
+    // Trackpads send many small deltas: they add up to a step rather than each making one.
+    this.wheelDelta += event.deltaY * unit;
+    if (Math.abs(this.wheelDelta) < WHEEL_STEP) return;
+    const direction = this.wheelDelta < 0 ? 1 : -1;
+    this.wheelDelta = 0;
+    if (this.document()) this.zoomBy(direction);
   }
 
   /** Creates an empty, correctly sized box per page and draws each one as it comes into view. */
