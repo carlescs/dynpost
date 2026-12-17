@@ -53,4 +53,17 @@ describe('PdfViewer', () => {
     fixture.detectChanges();
     expect(host.classList).not.toContain('pdf-viewer-maximized');
   });
+
+  it('zooms only the PDF on Ctrl+wheel', async () => {
+    const fixture = await create();
+    const host = fixture.nativeElement as HTMLElement;
+    const wheel = (init: WheelEventInit) => {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init });
+      host.querySelector('[aria-label="PDF document"]')!.dispatchEvent(event);
+      return event;
+    };
+
+    expect(wheel({ deltaY: -100 }).defaultPrevented).toBe(false);
+    expect(wheel({ deltaY: -100, ctrlKey: true }).defaultPrevented).toBe(true);
+  });
 });

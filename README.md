@@ -950,7 +950,7 @@ and pick **Copy JSONPath** to copy its path (`$.items[2].id`). HTML
 responses are previewed rendered in a sandboxed frame that runs no scripts and
 loads nothing from the network
 (switch to **Source** for the markup), PDFs are rendered with pdf.js (at 100% by default,
-fit to page or width, or zoomed, with selectable text), images (SVG too, with **Source** for its
+fit to page or width, or zoomed, also with Ctrl+wheel, with selectable text), images (SVG too, with **Source** for its
 markup) are shown in an image viewer with the same zoom and fit controls over a checkerboard that
 shows transparency, and other binary bodies
 are not shown (use **Save** to get them). Bodies over 20 MB are cut off. Responses are kept in memory per open
