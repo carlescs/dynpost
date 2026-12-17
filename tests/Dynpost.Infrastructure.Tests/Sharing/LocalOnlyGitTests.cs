@@ -36,7 +36,7 @@ public sealed class LocalOnlyGitTests : IDisposable
 
         var status = (await _git.GetStatusAsync(_workspace)).Value;
         Assert.Equal(
-            [new GitChange(".gitignore", GitFileStatus.Modified), new GitChange("environments/local.yaml", GitFileStatus.Deleted)],
+            [new GitChange(".gitignore", GitFileStatus.Modified), new GitChange("environments/local.yaml", GitFileStatus.Deleted, Index: GitIndexState.Staged)],
             status.Changes.OrderBy(c => c.Path, StringComparer.Ordinal));
 
         var commit = await _git.CommitAsync(_workspace, Message("Keep local environment private"), paths: null);

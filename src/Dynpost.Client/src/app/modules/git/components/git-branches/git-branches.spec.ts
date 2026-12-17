@@ -255,7 +255,10 @@ describe('GitBranches', () => {
   });
 
   it('disables merging while there are uncommitted changes or a merge in progress', async () => {
-    git.status.update((s) => ({ ...s!, changes: [{ path: 'a.yaml', status: 'modified' }] }));
+    git.status.update((s) => ({
+      ...s!,
+      changes: [{ path: 'a.yaml', status: 'modified', staged: false, unstaged: true }],
+    }));
     const fixture = await render();
     const merge = button(fixture.nativeElement, 'Merge old into the current branch')!;
 

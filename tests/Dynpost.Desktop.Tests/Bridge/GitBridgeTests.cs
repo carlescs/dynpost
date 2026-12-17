@@ -64,6 +64,8 @@ public sealed class GitBridgeTests : IDisposable
             .AddTransient<CloneRepository>()
             .AddTransient<CommitChanges>()
             .AddTransient<DiscardChanges>()
+            .AddTransient<StageChanges>()
+            .AddTransient<UnstageChanges>()
             .AddTransient<PullChanges>()
             .AddTransient<PushChanges>()
             .AddTransient<FetchChanges>()
@@ -125,7 +127,7 @@ public sealed class GitBridgeTests : IDisposable
                 false,
                 [
                     new GitChange("requests/users/get-user.yaml", GitFileStatus.Modified),
-                    new GitChange("new.yaml", GitFileStatus.Renamed, "old.yaml"),
+                    new GitChange("new.yaml", GitFileStatus.Renamed, "old.yaml", GitIndexState.PartlyStaged),
                 ])));
 
         var response = await SendAsync("git.status");
@@ -140,6 +142,62 @@ public sealed class GitBridgeTests : IDisposable
         Assert.Equal("modified", changes[0].GetProperty("status").GetString());
         Assert.Equal("renamed", changes[1].GetProperty("status").GetString());
         Assert.Equal("old.yaml", changes[1].GetProperty("originalPath").GetString());
+        Assert.False(changes[0].GetProperty("staged").GetBoolean());
+        Assert.True(changes[0].GetProperty("unstaged").GetBoolean());
+        Assert.True(changes[1].GetProperty("staged").GetBoolean());
+        Assert.True(changes[1].GetProperty("unstaged").GetBoolean());
+    }
+
+    [Fact]
+    public void GitChange_SendsEveryFieldTheClientReads()
+    {
+        var json = JsonSerializer.SerializeToElement(
+            GitChangeDto.From(new GitChange("a.yaml", GitFileStatus.Modified)),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.Equal(
+            ["originalPath", "path", "staged", "status", "unstaged"],
+            json.EnumerateObject().Select(p => p.Name).Order().ToArray());
+    }
+
+    [Theory]
+    [InlineData("git.stage")]
+    [InlineData("git.unstage")]
+    public async Task GitStageAndUnstage_PassThePaths(string type)
+    {
+        _current.Open(Folder);
+        _git.GetStatusAsync(Folder, Arg.Any<CancellationToken>()).Returns(Result<GitStatus>.Success(
+            new GitStatus("main", null, 0, 0, false, [new GitChange("a.yaml", GitFileStatus.Modified, Index: GitIndexState.PartlyStaged)])));
+        _git.StageAsync(default!, default!, default).ReturnsForAnyArgs(Result<Unit>.Success(Unit.Value));
+        _git.UnstageAsync(default!, default!, default).ReturnsForAnyArgs(Result<Unit>.Success(Unit.Value));
+
+        var response = await SendAsync(type, """{ "paths": ["a.yaml"] }""");
+
+        Assert.True(response.GetProperty("ok").GetBoolean(), response.ToString());
+        Assert.Equal("a.yaml", response.GetProperty("payload").GetProperty("changes")[0].GetProperty("path").GetString());
+        var paths = Arg.Is<IReadOnlyList<string>>(p => p.SequenceEqual(new[] { "a.yaml" }));
+        if (type == "git.stage")
+        {
+            _ = _git.Received(1).StageAsync(Folder, paths, Arg.Any<CancellationToken>());
+        }
+        else
+        {
+            _ = _git.Received(1).UnstageAsync(Folder, paths, Arg.Any<CancellationToken>());
+        }
+    }
+
+    [Fact]
+    public async Task GitStage_WithoutPaths_StagesEverything()
+    {
+        _current.Open(Folder);
+        _git.GetStatusAsync(Folder, Arg.Any<CancellationToken>()).Returns(Result<GitStatus>.Success(
+            new GitStatus("main", null, 0, 0, false, [new GitChange("a.yaml", GitFileStatus.Modified)])));
+        _git.StageAsync(default!, default!, default).ReturnsForAnyArgs(Result<Unit>.Success(Unit.Value));
+
+        var response = await SendAsync("git.stage", "{}");
+
+        Assert.True(response.GetProperty("ok").GetBoolean(), response.ToString());
+        _ = _git.Received(1).StageAsync(Folder, Arg.Is<IReadOnlyList<string>>(p => p.SequenceEqual(new[] { "a.yaml" })), Arg.Any<CancellationToken>());
     }
 
     [Fact]

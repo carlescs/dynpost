@@ -147,4 +147,63 @@ public class CommitChangesTests
 
         Assert.Equal(GitErrors.CommandFailedCode, result.Error?.Code);
     }
+
+    [Fact]
+    public async Task WithStagedChanges_CommitsOnlyTheIndex()
+    {
+        _git.GetStatusAsync(WorkspacePath, Arg.Any<CancellationToken>()).Returns(
+            Ok(Status(changes:
+            [
+                new GitChange("a.yaml", GitFileStatus.Modified, Index: GitIndexState.Staged),
+                new GitChange("b.yaml", GitFileStatus.Modified),
+            ])),
+            Ok(Status(changes: [new GitChange("b.yaml", GitFileStatus.Modified)])));
+        _git.CommitIndexAsync(default!, default!, default).ReturnsForAnyArgs(Ok("abc123"));
+
+        var result = await _useCase.ExecuteAsync(new CommitChangesRequest("Update A"));
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("abc123", result.Value.CommitId);
+        _ = _git.Received(1).CommitIndexAsync(WorkspacePath, Arg.Is<CommitMessage>(m => m.Value == "Update A"), Arg.Any<CancellationToken>());
+        _ = _git.DidNotReceiveWithAnyArgs().CommitAsync(default!, default!, default, default);
+    }
+
+    [Fact]
+    public async Task WithStagedChanges_DuringAMerge_CommitsEverything()
+    {
+        _git.GetStatusAsync(WorkspacePath, Arg.Any<CancellationToken>()).Returns(
+            Ok(Status(merging: true, changes:
+            [
+                new GitChange("a.yaml", GitFileStatus.Modified, Index: GitIndexState.Staged),
+                new GitChange("b.yaml", GitFileStatus.Modified),
+            ])));
+        _git.CommitAsync(default!, default!, default, default).ReturnsForAnyArgs(Ok("abc123"));
+
+        var result = await _useCase.ExecuteAsync(new CommitChangesRequest("Merge"));
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        _ = _git.Received(1).CommitAsync(WorkspacePath, Arg.Any<CommitMessage>(), null, Arg.Any<CancellationToken>());
+        _ = _git.DidNotReceiveWithAnyArgs().CommitIndexAsync(default!, default!, default);
+    }
+
+    [Fact]
+    public async Task WithStagedChanges_AndChosenPaths_CommitsThePaths()
+    {
+        _git.GetStatusAsync(WorkspacePath, Arg.Any<CancellationToken>()).Returns(
+            Ok(Status(changes:
+            [
+                new GitChange("a.yaml", GitFileStatus.Modified, Index: GitIndexState.Staged),
+                new GitChange("b.yaml", GitFileStatus.Modified),
+            ])));
+        _git.CommitAsync(default!, default!, default, default).ReturnsForAnyArgs(Ok("abc123"));
+
+        var result = await _useCase.ExecuteAsync(new CommitChangesRequest("Update B", ["b.yaml"]));
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        _ = _git.Received(1).CommitAsync(
+            WorkspacePath,
+            Arg.Any<CommitMessage>(),
+            Arg.Is<IReadOnlyList<string>>(p => p.SequenceEqual(new[] { "b.yaml" })),
+            Arg.Any<CancellationToken>());
+    }
 }

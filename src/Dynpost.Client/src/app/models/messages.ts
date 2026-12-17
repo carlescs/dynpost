@@ -534,6 +534,10 @@ export interface GitChange {
   status: GitFileStatus;
   /** For a rename, the path the file was renamed from. */
   originalPath?: string | null;
+  /** Whether any of the change is staged in git's index. */
+  staged: boolean;
+  /** Whether the working tree holds changes that are not staged. */
+  unstaged: boolean;
 }
 
 export interface GitStatus {
@@ -1385,13 +1389,20 @@ export interface BridgeMessages {
   'git.status': { payload: void; result: GitStatus };
   /** Creates a git repository in the open workspace folder (`git init`). */
   'git.init': { payload: void; result: GitStatus };
-  /** Commits `paths`, or every change in the workspace when `paths` is omitted. */
+  /**
+   * Commits `paths`; without them, what is staged, or every change when nothing is (always
+   * every change during a merge).
+   */
   'git.commit': {
     payload: { message: string; paths?: string[] };
     result: { commitId: string; status: GitStatus };
   };
   /** Discards the uncommitted changes of `paths`: edits are reverted and new files deleted. */
   'git.discard': { payload: { paths: string[] }; result: GitStatus };
+  /** Stages the changes of `paths` in git's index; without them, every change not fully staged. */
+  'git.stage': { payload: { paths?: string[] }; result: GitStatus };
+  /** Takes `paths` out of git's index, keeping the files; without them, every staged change. */
+  'git.unstage': { payload: { paths?: string[] }; result: GitStatus };
   /** Pulls the current branch with a merge (never a rebase). */
   'git.pull': { payload: GitRemoteCommand; result: { outcome: PullOutcome; status: GitStatus } };
   /** Pushes the current branch, or publishes it when it has no upstream. Never forces. */

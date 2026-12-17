@@ -6,7 +6,8 @@ namespace Dynpost.Application.Git;
 
 /// <param name="Message">The commit message entered by the user.</param>
 /// <param name="Paths">
-/// Workspace-relative paths of the changed files to commit, or <c>null</c>/empty to commit every change.
+/// Workspace-relative paths of the changed files to commit, or <c>null</c>/empty to commit what is
+/// staged, or every change when nothing is staged (and always during a merge).
 /// </param>
 public sealed record CommitChangesRequest(string Message, IReadOnlyList<string>? Paths = null);
 
@@ -14,7 +15,10 @@ public sealed record CommitChangesRequest(string Message, IReadOnlyList<string>?
 /// <param name="Status">The workspace's git state after the commit.</param>
 public sealed record CommitChangesResult(string CommitId, GitStatus Status);
 
-/// <summary>Commits the user's changes in the open workspace with a message.</summary>
+/// <summary>
+/// Commits the user's changes in the open workspace with a message: the files they picked, what
+/// they staged, or, when nothing is staged, every change.
+/// </summary>
 public sealed class CommitChanges(IGitService git, CurrentWorkspace workspace)
 {
     public async Task<Result<CommitChangesResult>> ExecuteAsync(
@@ -46,13 +50,22 @@ public sealed class CommitChanges(IGitService git, CurrentWorkspace workspace)
             return GitErrors.UnresolvedConflicts(status.Conflicts);
         }
 
-        var paths = SelectPaths(request.Paths, status, out var error);
-        if (error is not null)
+        Result<string> commit;
+        if ((request.Paths is null || request.Paths.Count == 0) && !status.IsMerging && status.HasStagedChanges)
         {
-            return error;
+            commit = await git.CommitIndexAsync(workspacePath, message, cancellationToken);
+        }
+        else
+        {
+            var paths = SelectPaths(request.Paths, status, out var error);
+            if (error is not null)
+            {
+                return error;
+            }
+
+            commit = await git.CommitAsync(workspacePath, message, paths, cancellationToken);
         }
 
-        var commit = await git.CommitAsync(workspacePath, message, paths, cancellationToken);
         if (commit.IsFailure)
         {
             return commit.Error!;

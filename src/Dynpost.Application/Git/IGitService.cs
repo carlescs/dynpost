@@ -48,6 +48,34 @@ public interface IGitService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Commits what is staged in the index for files inside the workspace, and nothing else: changes
+    /// that are only in the working tree, and anything staged outside the workspace folder, stay as
+    /// they are. Returns the new commit id.
+    /// </summary>
+    Task<Result<string>> CommitIndexAsync(
+        string workspacePath,
+        CommitMessage message,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stages the changes of the given workspace files in the index (<c>git add --all</c>): their
+    /// current content, a new file, or a deletion.
+    /// </summary>
+    Task<Result<Unit>> StageAsync(
+        string workspacePath,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Takes the given workspace files out of the index, back to their last committed state (or
+    /// out of it altogether before the first commit), leaving the files on disk as they are.
+    /// </summary>
+    Task<Result<Unit>> UnstageAsync(
+        string workspacePath,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Stops tracking a workspace file without touching it on disk (<c>git rm --cached</c>), so the
     /// next commit removes it from the repository. A file git doesn't track is left as it is.
     /// </summary>
@@ -70,7 +98,8 @@ public interface IGitService
 
     /// <summary>
     /// Throws away the given uncommitted changes: modified and deleted files go back to their last
-    /// committed content, new files (staged or untracked) are deleted, and a rename is undone.
+    /// committed content, new files (staged or untracked) are deleted, and a rename is undone. A
+    /// partly staged file only loses its unstaged changes: it goes back to what is staged.
     /// </summary>
     Task<Result<Unit>> DiscardChangesAsync(
         string workspacePath,

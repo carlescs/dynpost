@@ -133,7 +133,7 @@ public sealed class GitStashTests : IDisposable
         var resolved = await _git.ResolveConflictAsync(workspace, "a.yaml", ConflictResolution.Theirs);
         Assert.True(resolved.IsSuccess, resolved.Error?.Message);
         Assert.Equal("name: Stashed\n", Read(workspace, "a.yaml"));
-        Assert.Equal([new GitChange("a.yaml", GitFileStatus.Modified)], (await _git.GetStatusAsync(workspace)).Value.Changes);
+        Assert.Equal([new GitChange("a.yaml", GitFileStatus.Modified, Index: GitIndexState.Staged)], (await _git.GetStatusAsync(workspace)).Value.Changes);
     }
 
     [Fact]

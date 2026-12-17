@@ -69,7 +69,7 @@ internal static class PorcelainStatusParser
                 var fields = record.Split(' ', 9);
                 if (fields.Length == 9)
                 {
-                    Add(changes, workspacePrefix, fields[8], OrdinaryStatus(fields[1]));
+                    Add(changes, workspacePrefix, fields[8], OrdinaryStatus(fields[1]), IndexState(fields[1]));
                 }
 
                 break;
@@ -82,7 +82,7 @@ internal static class PorcelainStatusParser
                 var originalPath = i + 1 < records.Length ? records[++i] : null;
                 if (fields.Length == 10)
                 {
-                    AddRenameOrCopy(changes, workspacePrefix, fields[9], originalPath, fields[8]);
+                    AddRenameOrCopy(changes, workspacePrefix, fields[9], originalPath, fields[8], IndexState(fields[1]));
                 }
 
                 break;
@@ -94,7 +94,7 @@ internal static class PorcelainStatusParser
                 var fields = record.Split(' ', 11);
                 if (fields.Length == 11)
                 {
-                    Add(changes, workspacePrefix, fields[10], GitFileStatus.Conflicted);
+                    Add(changes, workspacePrefix, fields[10], GitFileStatus.Conflicted, GitIndexState.Unstaged);
                 }
 
                 break;
@@ -102,7 +102,7 @@ internal static class PorcelainStatusParser
 
             // ? <path>
             case '?':
-                Add(changes, workspacePrefix, record[2..], GitFileStatus.Untracked);
+                Add(changes, workspacePrefix, record[2..], GitFileStatus.Untracked, GitIndexState.Unstaged);
                 break;
         }
     }
@@ -159,38 +159,55 @@ internal static class PorcelainStatusParser
         return GitFileStatus.Modified;
     }
 
+    /// <summary>
+    /// How much of an entry is staged, from its index (X) and worktree (Y) codes, where <c>.</c>
+    /// means unchanged.
+    /// </summary>
+    private static GitIndexState IndexState(string xy)
+    {
+        var staged = xy[0] != '.';
+        var unstaged = xy.Length > 1 && xy[1] != '.';
+        return (staged, unstaged) switch
+        {
+            (true, false) => GitIndexState.Staged,
+            (true, true) => GitIndexState.PartlyStaged,
+            _ => GitIndexState.Unstaged,
+        };
+    }
+
     private static void AddRenameOrCopy(
         List<GitChange> changes,
         string prefix,
         string path,
         string? originalRepoPath,
-        string score)
+        string score,
+        GitIndexState index)
     {
         var originalPath = originalRepoPath is null ? null : ToWorkspacePath(originalRepoPath, prefix);
         if (score.StartsWith('C') || originalPath is null)
         {
             // A copy leaves its source untouched, and a rename from outside the workspace looks like
             // a new file from inside it.
-            Add(changes, prefix, path, GitFileStatus.Added);
+            Add(changes, prefix, path, GitFileStatus.Added, index);
             return;
         }
 
         if (ToWorkspacePath(path, prefix) is { } workspacePath)
         {
-            changes.Add(new GitChange(workspacePath, GitFileStatus.Renamed, originalPath));
+            changes.Add(new GitChange(workspacePath, GitFileStatus.Renamed, originalPath, index));
         }
         else
         {
             // Renamed out of the workspace: from inside it, the file was deleted.
-            changes.Add(new GitChange(originalPath, GitFileStatus.Deleted));
+            changes.Add(new GitChange(originalPath, GitFileStatus.Deleted, Index: index));
         }
     }
 
-    private static void Add(List<GitChange> changes, string prefix, string repoPath, GitFileStatus status)
+    private static void Add(List<GitChange> changes, string prefix, string repoPath, GitFileStatus status, GitIndexState index)
     {
         if (ToWorkspacePath(repoPath, prefix) is { } path)
         {
-            changes.Add(new GitChange(path, status));
+            changes.Add(new GitChange(path, status, Index: index));
         }
     }
 

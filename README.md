@@ -1466,8 +1466,17 @@ configuration, hooks and credential helpers apply as usual. In detail:
   fields, body and description marked — or as **Text**, its YAML side by side (or inline).
   Other files, and request files that can't be read as requests, are shown as
   text; binary files are not shown. Viewing a diff never stages anything.
-- **Commit** stages and commits every change in the workspace, or only the files
-  you tick in the changes list, and never touches files outside the workspace.
+- **Staging**: the changes are listed in two parts, **Staged changes** (what the
+  next commit records, git's index) and **Changes** (the rest). The + button on a
+  file stages it and the − button unstages it, keeping the file as it is; the
+  buttons on each list's heading stage or unstage everything. A file you edit
+  again after staging it shows in both lists: the staged version, and the edits
+  since. Files staged with other git tools show up here too. Conflicted files are
+  marked resolved from their conflict view instead. During a merge the changes
+  are one list, since the merge commit records them all.
+- **Commit** commits what is staged, or every change in the workspace when
+  nothing is (and always during a merge), and never touches files outside the
+  workspace, even ones staged there.
   Files in `.dynpost/` are never committed, even if they are not git-ignored.
   Git only sees saved files, so the view warns when open tabs have unsaved
   changes and offers **Save all**.
@@ -1478,10 +1487,11 @@ configuration, hooks and credential helpers apply as usual. In detail:
   repository only.
 - **Changes view**: the changes list can be shown as a flat list or as a
   folder tree.
-- **Discard** (the undo button on a row, or *Discard selected* / *Discard all*)
-  throws away uncommitted changes after a confirmation: edits and deletions go
-  back to the last commit, and new files are deleted. It cannot be undone and is
-  unavailable during a merge.
+- **Discard** (the undo button on a file in **Changes**, or the one on its
+  heading for all of them) throws away uncommitted changes after a confirmation:
+  edits and deletions go back to the last commit, and new files are deleted. A
+  file that is partly staged only loses the edits made since it was staged. It
+  cannot be undone and is unavailable during a merge.
 - **Pull** merges the upstream branch into yours; it never rebases. If the merge
   conflicts, nothing is resolved for you: the conflicted files are listed and
   Dynpost walks you through them (see below). A branch with no upstream yet

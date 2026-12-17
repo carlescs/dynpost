@@ -1511,7 +1511,7 @@ public sealed class GitCliService : IGitService
         result.IsFailure ? Result<Unit>.Failure(result.Error!) : Result<Unit>.Success(Unit.Value);
 
     /// <summary>Stages the files of the pathspecs (none to stage when they only exclude the local folder).</summary>
-    private async Task<Result<Unit>> StageAsync(string workspacePath, List<string> pathspecs, CancellationToken cancellationToken)
+    private async Task<Result<Unit>> AddAsync(string workspacePath, List<string> pathspecs, CancellationToken cancellationToken)
     {
         if (!pathspecs.Any(p => p != ExcludeLocalFolder))
         {
@@ -1582,7 +1582,7 @@ public sealed class GitCliService : IGitService
             ? [".", ExcludeLocalFolder]
             : [.. paths.Where(p => !removals.Contains(p, StringComparer.Ordinal)).Select(p => ":(literal)" + p), ExcludeLocalFolder];
 
-        var staged = await StageAsync(workspacePath, pathspecs, cancellationToken);
+        var staged = await AddAsync(workspacePath, pathspecs, cancellationToken);
         if (staged.IsFailure)
         {
             return staged.Error!;
@@ -1607,6 +1607,114 @@ public sealed class GitCliService : IGitService
 
         return head.Value.StandardOutput.Trim();
     }
+
+    public async Task<Result<string>> CommitIndexAsync(
+        string workspacePath,
+        CommitMessage message,
+        CancellationToken cancellationToken = default)
+    {
+        var prefix = await GetWorkspacePrefixAsync(workspacePath, cancellationToken);
+        if (prefix.IsFailure)
+        {
+            return prefix.Error!;
+        }
+
+        var merging = await IsMergingAsync(workspacePath, cancellationToken);
+        if (merging.IsFailure)
+        {
+            return merging.Error!;
+        }
+
+        if (merging.Value)
+        {
+            // A merge commit records the whole index.
+            return GitErrors.PartialCommitDuringMerge();
+        }
+
+        var committed = await CommitStagedAsync(workspacePath, message, [".", ExcludeLocalFolder], cancellationToken);
+        if (committed.IsFailure)
+        {
+            return committed.Error!;
+        }
+
+        var head = await RunCheckedAsync(workspacePath, "rev-parse", ["rev-parse", "HEAD"], cancellationToken);
+        if (head.IsFailure)
+        {
+            return head.Error!;
+        }
+
+        return head.Value.StandardOutput.Trim();
+    }
+
+    public async Task<Result<Unit>> StageAsync(
+        string workspacePath,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        var invalid = InvalidWorkspacePath(paths);
+        if (invalid is not null)
+        {
+            return invalid;
+        }
+
+        var prefix = await GetWorkspacePrefixAsync(workspacePath, cancellationToken);
+        if (prefix.IsFailure)
+        {
+            return prefix.Error!;
+        }
+
+        // Literal pathspecs, so file names are never read as glob patterns.
+        return await AddAsync(workspacePath, [.. paths.Select(p => ":(literal)" + p), ExcludeLocalFolder], cancellationToken);
+    }
+
+    public async Task<Result<Unit>> UnstageAsync(
+        string workspacePath,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        var invalid = InvalidWorkspacePath(paths);
+        if (invalid is not null)
+        {
+            return invalid;
+        }
+
+        var prefix = await GetWorkspacePrefixAsync(workspacePath, cancellationToken);
+        if (prefix.IsFailure)
+        {
+            return prefix.Error!;
+        }
+
+        if (paths.Count == 0)
+        {
+            return Unit.Value;
+        }
+
+        var head = await GetHeadAsync(workspacePath, cancellationToken);
+        if (head.IsFailure)
+        {
+            return head.Error!;
+        }
+
+        var pathspecs = paths.Select(p => ":(literal)" + p).ToList();
+        // Before the first commit there is no HEAD to reset to: the entries leave the index.
+        return Done(head.Value.Length == 0
+            ? await RunCheckedAsync(
+                workspacePath,
+                "rm",
+                ["rm", "--cached", "--quiet", "-r", "--ignore-unmatch", "--", .. pathspecs],
+                cancellationToken)
+            : await RunCheckedAsync(
+                workspacePath,
+                "reset",
+                ["reset", "--quiet", "HEAD", "--", .. pathspecs],
+                cancellationToken));
+    }
+
+    /// <summary>The error for the first path that isn't a plain workspace file, or <c>null</c>.</summary>
+    private static Error? InvalidWorkspacePath(IReadOnlyList<string> paths) =>
+        paths.FirstOrDefault(p => !IsSafeRelativePath(p) || IsLocalFolder(p)) is { } path
+            ? new Error(ErrorCodes.InvalidPath, $"'{path}' is not a workspace file.")
+            : null;
 
     public async Task<Result<Unit>> StopTrackingAsync(string workspacePath, string path, CancellationToken cancellationToken = default)
     {
@@ -1924,6 +2032,20 @@ public sealed class GitCliService : IGitService
 
         static string Literal(string path) => ":(literal)" + path;
 
+        // A partly staged file keeps what is staged: only its working tree goes back to the index.
+        var partlyStaged = changes.Where(c => c.Index == GitIndexState.PartlyStaged).ToList();
+        var toIndex = await RunForPathsAsync(
+            workspacePath,
+            "restore",
+            ["restore", "--worktree"],
+            partlyStaged.Select(c => Literal(c.Path)).ToList(),
+            cancellationToken);
+        if (toIndex.IsFailure)
+        {
+            return toIndex;
+        }
+
+        changes = changes.Where(c => c.Index != GitIndexState.PartlyStaged).ToList();
         var untracked = changes.Where(c => c.Status == GitFileStatus.Untracked).Select(c => Literal(c.Path)).ToList();
         // New files are not in HEAD, so they are removed from the index and the disk instead of restored.
         var added = changes

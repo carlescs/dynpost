@@ -381,6 +381,18 @@ internal static class BridgeMessageTypes
     /// <summary>Discards uncommitted changes to files. Payload: <see cref="GitDiscardPayload"/>. Result: new status.</summary>
     public const string GitDiscard = "git.discard";
 
+    /// <summary>
+    /// Stages changes in git's index. Payload: <see cref="GitStagePayload"/> (no paths: every change
+    /// not fully staged). Result: new status.
+    /// </summary>
+    public const string GitStage = "git.stage";
+
+    /// <summary>
+    /// Takes changes out of git's index, keeping the files. Payload: <see cref="GitStagePayload"/>
+    /// (no paths: every staged change). Result: new status.
+    /// </summary>
+    public const string GitUnstage = "git.unstage";
+
     /// <summary>Abandons the merge in progress. Payload: none. Result: new status.</summary>
     public const string GitAbortMerge = "git.abortMerge";
 
@@ -815,6 +827,8 @@ internal sealed record SelectEnvironmentPayload(string? Id);
 
 /// <param name="Paths">Workspace-relative paths to commit; omitted or empty commits every change.</param>
 internal sealed record GitDiscardPayload(IReadOnlyList<string> Paths);
+
+internal sealed record GitStagePayload(IReadOnlyList<string>? Paths = null);
 
 internal sealed record GitCommitPayload(string Message, IReadOnlyList<string>? Paths = null);
 

@@ -81,14 +81,14 @@ public class PorcelainStatusParserTests
         Assert.Equal(
             new GitChange[]
             {
-                new GitChange("added-then-edited.yaml", GitFileStatus.Added),
-                new GitChange("added.yaml", GitFileStatus.Added),
+                new GitChange("added-then-edited.yaml", GitFileStatus.Added, Index: GitIndexState.PartlyStaged),
+                new GitChange("added.yaml", GitFileStatus.Added, Index: GitIndexState.Staged),
                 new GitChange("conflicted.yaml", GitFileStatus.Conflicted),
-                new GitChange("copy.yaml", GitFileStatus.Added),
+                new GitChange("copy.yaml", GitFileStatus.Added, Index: GitIndexState.Staged),
                 new GitChange("deleted.yaml", GitFileStatus.Deleted),
                 new GitChange("modified.yaml", GitFileStatus.Modified),
-                new GitChange("removed.yaml", GitFileStatus.Deleted),
-                new GitChange("renamed.yaml", GitFileStatus.Renamed, "original.yaml"),
+                new GitChange("removed.yaml", GitFileStatus.Deleted, Index: GitIndexState.Staged),
+                new GitChange("renamed.yaml", GitFileStatus.Renamed, "original.yaml", GitIndexState.Staged),
                 new GitChange("with space.yaml", GitFileStatus.Untracked),
             },
             status.Changes);
@@ -115,9 +115,9 @@ public class PorcelainStatusParserTests
         Assert.Equal(
             new GitChange[]
             {
-                new GitChange("moved-in.yaml", GitFileStatus.Added),
-                new GitChange("moved-out.yaml", GitFileStatus.Deleted),
-                new GitChange("new-name.yaml", GitFileStatus.Renamed, "old-name.yaml"),
+                new GitChange("moved-in.yaml", GitFileStatus.Added, Index: GitIndexState.Staged),
+                new GitChange("moved-out.yaml", GitFileStatus.Deleted, Index: GitIndexState.Staged),
+                new GitChange("new-name.yaml", GitFileStatus.Renamed, "old-name.yaml", GitIndexState.Staged),
                 new GitChange("new.yaml", GitFileStatus.Untracked),
                 new GitChange("users/get user.yaml", GitFileStatus.Modified),
             },

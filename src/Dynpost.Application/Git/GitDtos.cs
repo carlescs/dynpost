@@ -7,10 +7,12 @@ namespace Dynpost.Application.Git;
 // src/Dynpost.Client/src/app/models/messages.ts.
 
 /// <param name="Status">One of <c>modified</c>, <c>added</c>, <c>deleted</c>, <c>renamed</c>, <c>untracked</c>, <c>conflicted</c>.</param>
-public sealed record GitChangeDto(string Path, string Status, string? OriginalPath)
+/// <param name="Staged">Whether any of the change is staged in git's index.</param>
+/// <param name="Unstaged">Whether the working tree holds changes that are not staged.</param>
+public sealed record GitChangeDto(string Path, string Status, string? OriginalPath, bool Staged = false, bool Unstaged = true)
 {
     public static GitChangeDto From(GitChange change) =>
-        new(change.Path, GitStatusDto.StatusName(change.Status), change.OriginalPath);
+        new(change.Path, GitStatusDto.StatusName(change.Status), change.OriginalPath, change.IsStaged, change.HasUnstagedChanges);
 }
 
 public sealed record GitStatusDto(

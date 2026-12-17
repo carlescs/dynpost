@@ -104,6 +104,38 @@ describe('GitStore', () => {
     expect(store.needsIdentity()).toBe(true);
   });
 
+  it('stages and unstages paths, keeping the new status', async () => {
+    const staged = status({
+      changes: [{ path: 'a.yaml', status: 'modified', staged: true, unstaged: false }],
+    });
+    handlers['git.stage'] = () => staged;
+    handlers['git.unstage'] = () => status();
+
+    expect(await store.stage(['a.yaml'])).toBe(true);
+    expect(send).toHaveBeenCalledWith('git.stage', { paths: ['a.yaml'] });
+    expect(store.stagedChanges().map((c) => c.path)).toEqual(['a.yaml']);
+    expect(store.unstagedChanges()).toEqual([]);
+
+    expect(await store.unstage()).toBe(true);
+    expect(send).toHaveBeenCalledWith('git.unstage', {});
+    expect(store.stagedChanges()).toEqual([]);
+  });
+
+  it('lists a partly staged file as both staged and not staged', async () => {
+    handlers['git.status'] = () =>
+      status({
+        changes: [
+          { path: 'a.yaml', status: 'modified', staged: true, unstaged: true },
+          { path: 'b.yaml', status: 'untracked', staged: false, unstaged: true },
+        ],
+      });
+
+    await store.refresh();
+
+    expect(store.stagedChanges().map((c) => c.path)).toEqual(['a.yaml']);
+    expect(store.unstagedChanges().map((c) => c.path)).toEqual(['a.yaml', 'b.yaml']);
+  });
+
   it('fetches and reports the commits to pull', async () => {
     handlers['git.fetch'] = () => status({ behind: 2 });
 
@@ -310,7 +342,10 @@ describe('GitStore', () => {
   it('warns when a merge stops on conflicts', async () => {
     handlers['git.branch.merge'] = () => ({
       outcome: 'conflicted',
-      status: status({ merging: true, changes: [{ path: 'a.yaml', status: 'conflicted' }] }),
+      status: status({
+        merging: true,
+        changes: [{ path: 'a.yaml', status: 'conflicted', staged: false, unstaged: true }],
+      }),
       branches: [main, feature],
       conflictsOutsideWorkspace: ['docs/notes.md'],
     });
@@ -390,7 +425,9 @@ describe('GitStore', () => {
   it('pops a stash and reloads the workspace from disk', async () => {
     handlers['git.stash.apply'] = () => ({
       outcome: 'applied',
-      status: status({ changes: [{ path: 'a.yaml', status: 'modified' }] }),
+      status: status({
+        changes: [{ path: 'a.yaml', status: 'modified', staged: false, unstaged: true }],
+      }),
       stashes: [],
       conflictsOutsideWorkspace: [],
     });
@@ -411,7 +448,9 @@ describe('GitStore', () => {
   it('warns when a stash conflicts, saying it was kept', async () => {
     handlers['git.stash.apply'] = () => ({
       outcome: 'conflicted',
-      status: status({ changes: [{ path: 'a.yaml', status: 'conflicted' }] }),
+      status: status({
+        changes: [{ path: 'a.yaml', status: 'conflicted', staged: false, unstaged: true }],
+      }),
       stashes: [saved],
       conflictsOutsideWorkspace: ['docs/notes.md'],
     });

@@ -15,6 +15,8 @@ import {
   faFolder,
   faFolderOpen,
   faListUl,
+  faMinus,
+  faPlus,
   faRotateLeft,
   faSitemap,
   faRotate,
@@ -94,15 +96,6 @@ export class GitView {
       void this.git.abortMerge();
     }
   }
-  /** Paths picked for a partial commit; empty commits everything. */
-  protected readonly selected = signal(new Set<string>());
-
-  /** Selected paths that still have changes. */
-  protected readonly selectedPaths = computed(() => {
-    const changed = new Set(this.git.status()?.changes.map((c) => c.path));
-    return [...this.selected()].filter((p) => changed.has(p));
-  });
-
   protected readonly canCommit = computed(
     () =>
       this.git.busy() === null &&
@@ -111,25 +104,56 @@ export class GitView {
       this.git.conflicts().length === 0,
   );
 
-  protected readonly rows = computed<ChangeRow[]>(() => {
-    const changes = this.git.status()?.changes ?? [];
-    if (this.viewMode() === 'list') {
-      return changes.map((change) => ({
-        key: `file:${change.status}:${change.path}`,
-        depth: 0,
-        name: '',
-        change,
-      }));
-    }
-    return buildTree(changes, this.collapsed());
+  /** What the commit button commits: the staged changes, or every change when none are. */
+  protected readonly commitLabel = computed(() => {
+    const status = this.git.status();
+    if (status?.merging) return 'Commit merge';
+    const staged = this.git.stagedChanges().length;
+    return staged ? `Commit staged (${staged})` : 'Commit all';
   });
 
-  protected readonly allPaths = computed(() => this.git.status()?.changes.map((c) => c.path) ?? []);
+  /**
+   * The lists of changes: staged and not yet staged, or a single list during a merge, whose
+   * commit records every change.
+   */
+  protected readonly sections = computed<ChangeSection[]>(() => {
+    const status = this.git.status();
+    if (!status) return [];
+    const collapsed = this.collapsed();
+    const section = (id: SectionId, title: string, changes: GitChange[]): ChangeSection => ({
+      id,
+      title,
+      changes,
+      rows: this.viewMode() === 'list' ? listRows(id, changes) : buildTree(id, changes, collapsed),
+    });
+    if (status.merging) return [section('merge', 'Merge changes', status.changes)];
+    const staged = this.git.stagedChanges();
+    const sections = [section('unstaged', 'Changes', this.git.unstagedChanges())];
+    return staged.length ? [section('staged', 'Staged changes', staged), ...sections] : sections;
+  });
+
+  /** Whether staging a change is possible: not during a merge, and not for a conflicted file. */
+  protected canStage(change: GitChange): boolean {
+    return !this.git.status()?.merging && change.status !== 'conflicted';
+  }
+
+  /** The paths in a section that can be staged, unstaged or discarded. */
+  protected stageablePaths(section: ChangeSection): string[] {
+    return section.changes.filter((c) => this.canStage(c)).map((c) => c.path);
+  }
+
+  protected toggleStage(section: ChangeSection, paths?: string[]): void {
+    if (this.git.busy() !== null) return;
+    if (section.id === 'staged') void this.git.unstage(paths);
+    else void this.git.stage(paths);
+  }
 
   protected readonly faChevronDown = faChevronDown;
   protected readonly faChevronRight = faChevronRight;
   protected readonly faFolder = faFolder;
   protected readonly faListUl = faListUl;
+  protected readonly faMinus = faMinus;
+  protected readonly faPlus = faPlus;
   protected readonly faRotateLeft = faRotateLeft;
   protected readonly faSitemap = faSitemap;
   protected readonly faCodeBranch = faCodeBranch;
@@ -198,10 +222,7 @@ export class GitView {
 
   protected async commit(): Promise<void> {
     if (!this.canCommit()) return;
-    if (await this.git.commit(this.message(), this.selectedPaths())) {
-      this.message.set('');
-      this.selected.set(new Set());
-    }
+    if (await this.git.commit(this.message())) this.message.set('');
   }
 
   protected async discard(paths: string[]): Promise<void> {
@@ -212,15 +233,19 @@ export class GitView {
       targets.length === 1
         ? `your changes to ${targets[0]}`
         : `your changes to ${targets.length} files`;
-    const ok = await this.dialogs.confirm(`Discard ${what}? This cannot be undone.`, {
-      title: 'Discard changes?',
-      confirmLabel: 'Discard',
-      danger: true,
-    });
+    const keepsStaged = this.git
+      .stagedChanges()
+      .some((c) => c.unstaged && targets.includes(c.path));
+    const ok = await this.dialogs.confirm(
+      `Discard ${what}? This cannot be undone.` + (keepsStaged ? ' What is staged is kept.' : ''),
+      {
+        title: 'Discard changes?',
+        confirmLabel: 'Discard',
+        danger: true,
+      },
+    );
     if (!ok) return;
-    if (await this.git.discard(targets)) {
-      this.selected.update((set) => new Set([...set].filter((p) => !targets.includes(p))));
-    }
+    await this.git.discard(targets);
   }
 
   protected toggleFolder(key: string): void {
@@ -228,15 +253,6 @@ export class GitView {
       const next = new Set(set);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      return next;
-    });
-  }
-
-  protected toggle(path: string): void {
-    this.selected.update((set) => {
-      const next = new Set(set);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
       return next;
     });
   }
@@ -258,6 +274,16 @@ export class GitView {
   }
 }
 
+type SectionId = 'staged' | 'unstaged' | 'merge';
+
+/** One list of changes in the view, with its rows. */
+interface ChangeSection {
+  id: SectionId;
+  title: string;
+  changes: GitChange[];
+  rows: ChangeRow[];
+}
+
 /** A line of the changes list: a file, or (in the tree view) a folder heading. */
 interface ChangeRow {
   key: string;
@@ -266,8 +292,20 @@ interface ChangeRow {
   change?: GitChange;
 }
 
-/** Groups changes under their folders, folders first, skipping the contents of collapsed ones. */
-function buildTree(changes: GitChange[], collapsed: Set<string>): ChangeRow[] {
+function listRows(section: SectionId, changes: GitChange[]): ChangeRow[] {
+  return changes.map((change) => ({
+    key: `${section}:file:${change.status}:${change.path}`,
+    depth: 0,
+    name: '',
+    change,
+  }));
+}
+
+/**
+ * Groups changes under their folders, folders first, skipping the contents of collapsed ones.
+ * Folder keys start with the section, so each list's folders collapse on their own.
+ */
+function buildTree(section: SectionId, changes: GitChange[], collapsed: Set<string>): ChangeRow[] {
   interface Node {
     folders: Map<string, Node>;
     files: GitChange[];
@@ -288,15 +326,15 @@ function buildTree(changes: GitChange[], collapsed: Set<string>): ChangeRow[] {
   const walk = (node: Node, prefix: string, depth: number): void => {
     for (const [name, child] of [...node.folders].sort(([a], [b]) => a.localeCompare(b))) {
       const path = prefix + name;
-      const key = `folder:${path}`;
+      const key = `${section}:folder:${path}`;
       rows.push({ key, depth, name });
-      if (!collapsed.has(path)) walk(child, path + '/', depth + 1);
+      if (!collapsed.has(key)) walk(child, path + '/', depth + 1);
     }
     for (const change of [...node.files].sort((a, b) =>
       fileName(a.path).localeCompare(fileName(b.path)),
     )) {
       rows.push({
-        key: `file:${change.status}:${change.path}`,
+        key: `${section}:file:${change.status}:${change.path}`,
         depth,
         name: fileName(change.path),
         change,
