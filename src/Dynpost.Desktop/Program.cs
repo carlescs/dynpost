@@ -298,6 +298,8 @@ internal static class Program
             .AddTransient<CloneRepository>()
             .AddTransient<CommitChanges>()
             .AddTransient<DiscardChanges>()
+            .AddTransient<StageChanges>()
+            .AddTransient<UnstageChanges>()
             .AddTransient<PullChanges>()
             .AddTransient<PushChanges>()
             .AddTransient<FetchChanges>()

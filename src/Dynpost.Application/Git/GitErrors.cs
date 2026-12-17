@@ -22,6 +22,8 @@ public static class GitErrors
     public const string CommandFailedCode = "git.command_failed";
     public const string NothingToDiscardCode = "git.nothing_to_discard";
     public const string DiscardDuringMergeCode = "git.discard_during_merge";
+    public const string NothingToStageCode = "git.nothing_to_stage";
+    public const string StagingDuringMergeCode = "git.staging_during_merge";
     public const string NotMergingCode = "git.not_merging";
     public const string NotConflictedCode = "git.not_conflicted";
     public const string ConflictMarkersRemainCode = "git.conflict_markers_remain";
@@ -89,6 +91,12 @@ public static class GitErrors
 
     public static Error DiscardDuringMerge() =>
         new(DiscardDuringMergeCode, "A merge is in progress; resolve the conflicts or abort the merge instead of discarding changes.");
+
+    public static Error NothingToStage() =>
+        new(NothingToStageCode, "There are no changes to stage or unstage.");
+
+    public static Error StagingDuringMerge() =>
+        new(StagingDuringMergeCode, "A merge is in progress; it commits all changes, so they can't be staged one by one.");
 
     public static Error PartialCommitDuringMerge() =>
         new(PartialCommitDuringMergeCode, "A merge is in progress; commit all changes to complete it.");

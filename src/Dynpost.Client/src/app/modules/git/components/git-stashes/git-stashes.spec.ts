@@ -126,7 +126,9 @@ describe('GitStashes', () => {
   });
 
   it('stashes the changes with the message from the form', async () => {
-    git.status.set(status({ changes: [{ path: 'a.yaml', status: 'modified' }] }));
+    git.status.set(
+      status({ changes: [{ path: 'a.yaml', status: 'modified', staged: false, unstaged: true }] }),
+    );
     const fixture = await render();
     const root = fixture.nativeElement as HTMLElement;
 
@@ -149,25 +151,39 @@ describe('GitStashes', () => {
     expect(stashButton.disabled).toBe(true);
     expect(stashButton.title).toBe('There are no changes to stash');
 
-    git.status.set(status({ changes: [{ path: 'a.yaml', status: 'modified' }], merging: true }));
+    git.status.set(
+      status({
+        changes: [{ path: 'a.yaml', status: 'modified', staged: false, unstaged: true }],
+        merging: true,
+      }),
+    );
     fixture.detectChanges();
     expect(stashButton.disabled).toBe(true);
     expect(stashButton.title).toContain('abort the merge');
 
-    git.status.set(status({ changes: [{ path: 'a.yaml', status: 'modified' }] }));
+    git.status.set(
+      status({ changes: [{ path: 'a.yaml', status: 'modified', staged: false, unstaged: true }] }),
+    );
     fixture.detectChanges();
     expect(stashButton.disabled).toBe(false);
   });
 
   it('disables applying while there are changes or conflicts', async () => {
-    git.status.set(status({ changes: [{ path: 'a.yaml', status: 'modified' }] }));
+    git.status.set(
+      status({ changes: [{ path: 'a.yaml', status: 'modified', staged: false, unstaged: true }] }),
+    );
     const fixture = await render();
     const pop = button(fixture.nativeElement, 'Pop Login work')!;
 
     expect(pop.disabled).toBe(true);
     expect(pop.title).toContain('Commit, stash or discard');
 
-    const conflicted: GitChange = { path: 'a.yaml', status: 'conflicted' };
+    const conflicted: GitChange = {
+      path: 'a.yaml',
+      status: 'conflicted',
+      staged: false,
+      unstaged: true,
+    };
     git.status.set(status({ changes: [conflicted] }));
     git.conflicts.set([conflicted]);
     fixture.detectChanges();

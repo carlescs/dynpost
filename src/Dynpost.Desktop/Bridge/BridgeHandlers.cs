@@ -231,6 +231,10 @@ internal static class BridgeHandlers
                 (p, ct) => ResolveConflictAsync(services, p, ct))
             .Register<GitDiscardPayload, GitStatusDto>(BridgeMessageTypes.GitDiscard,
                 async (p, ct) => (await Use<DiscardChanges>().ExecuteAsync(p.Paths ?? [], ct)).Map(GitStatusDto.From))
+            .Register<GitStagePayload, GitStatusDto>(BridgeMessageTypes.GitStage,
+                async (p, ct) => (await Use<StageChanges>().ExecuteAsync(p.Paths, ct)).Map(GitStatusDto.From))
+            .Register<GitStagePayload, GitStatusDto>(BridgeMessageTypes.GitUnstage,
+                async (p, ct) => (await Use<UnstageChanges>().ExecuteAsync(p.Paths, ct)).Map(GitStatusDto.From))
             .Register(BridgeMessageTypes.GitAbortMerge,
                 async ct => (await Use<AbortMerge>().ExecuteAsync(ct)).Map(GitStatusDto.From))
             .Register<GitLogPayload, GitHistoryDto>(BridgeMessageTypes.GitLog,

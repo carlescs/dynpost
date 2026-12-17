@@ -359,6 +359,11 @@ Desktop → Application
   selected paths through a temporary index, never `commit --only`: that re-reads them from disk,
   re-adding such removals and dropping case-only renames on case-insensitive file systems.
   Use cases that rename, move, copy or delete files keep those lines in step.
+- Staging (`Application/Git/StagingUseCases.cs`, `git.stage`/`git.unstage`) works on git's real index:
+  each `GitChange` carries a `GitIndexState` from the porcelain XY codes. `CommitChanges` with no
+  paths commits only what is staged (`IGitService.CommitIndexAsync`, through the same temporary
+  index as `CommitAsync`), or every change when nothing is staged, and always every change
+  during a merge (staging is refused then).
 - Never force-push, rewrite history, or auto-resolve conflicts. Report
   conflicts and errors to the user clearly.
 - Don't commit or push without an explicit user action.

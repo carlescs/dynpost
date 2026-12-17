@@ -29,6 +29,7 @@ export type GitOperation =
   | 'init'
   | 'commit'
   | 'discard'
+  | 'stage'
   | 'pull'
   | 'push'
   | 'fetch'
@@ -115,6 +116,12 @@ export class GitStore {
   );
 
   readonly changeCount = computed(() => this.status()?.changes.length ?? 0);
+  /** Changes with something staged: what a commit records (outside a merge). */
+  readonly stagedChanges = computed(() => this.status()?.changes.filter((c) => c.staged) ?? []);
+  /** Changes with something not staged yet, conflicts included. */
+  readonly unstagedChanges = computed(
+    () => this.status()?.changes.filter((c) => c.unstaged || !c.staged) ?? [],
+  );
   readonly conflicts = computed(
     () => this.status()?.changes.filter((c) => c.status === 'conflicted') ?? [],
   );
@@ -320,7 +327,10 @@ export class GitStore {
     );
   }
 
-  /** Commits `paths`, or every change when `paths` is empty. Resolves to whether it succeeded. */
+  /**
+   * Commits `paths`; with none, what is staged, or every change when nothing is. Resolves to
+   * whether it succeeded.
+   */
   async commit(message: string, paths: string[] = []): Promise<boolean> {
     const ok = await this.run(
       'commit',
@@ -337,6 +347,24 @@ export class GitStore {
     // Show the identity form, filled with whatever part git already knows.
     if (!ok && this.error()?.code === 'git.identity_unknown') await this.loadIdentity();
     return ok;
+  }
+
+  /** Stages `paths` for the next commit, or every change when none are given. */
+  stage(paths?: string[]): Promise<boolean> {
+    return this.run(
+      'stage',
+      () => this.bridge.send('git.stage', paths ? { paths } : {}),
+      (status) => this.status.set(status),
+    );
+  }
+
+  /** Takes `paths` out of the next commit, or every staged change when none are given. */
+  unstage(paths?: string[]): Promise<boolean> {
+    return this.run(
+      'stage',
+      () => this.bridge.send('git.unstage', paths ? { paths } : {}),
+      (status) => this.status.set(status),
+    );
   }
 
   /** Throws away the uncommitted changes of `paths`. Resolves to whether it succeeded. */

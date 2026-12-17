@@ -27,6 +27,9 @@ public sealed record GitStatus(
 
     public bool HasChanges => Changes.Count > 0;
 
+    /// <summary>Whether any change in the workspace is staged for the next commit.</summary>
+    public bool HasStagedChanges => Changes.Any(c => c.IsStaged);
+
     public bool HasConflicts => Changes.Any(c => c.Status == GitFileStatus.Conflicted);
 
     public IReadOnlyList<GitChange> Conflicts => Changes.Where(c => c.Status == GitFileStatus.Conflicted).ToList();

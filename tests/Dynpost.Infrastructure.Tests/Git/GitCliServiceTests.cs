@@ -380,6 +380,138 @@ public sealed class GitCliServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Status_ReportsHowMuchOfEachChangeIsStaged()
+    {
+        var repository = InitRepository("repo");
+        Write(repository, "staged.yaml", "name: A\n");
+        Write(repository, "partly.yaml", "name: B\n");
+        Write(repository, "unstaged.yaml", "name: C\n");
+        TestGit.CommitAll(repository, "first");
+        Write(repository, "staged.yaml", "name: A2\n");
+        Write(repository, "partly.yaml", "name: B2\n");
+        TestGit.Run(repository, "add", "staged.yaml", "partly.yaml");
+        Write(repository, "partly.yaml", "name: B3\n");
+        Write(repository, "unstaged.yaml", "name: C2\n");
+        Write(repository, "new.yaml", "name: D\n");
+
+        var status = (await _git.GetStatusAsync(repository)).Value;
+
+        Assert.Equal(
+            new[]
+            {
+                new GitChange("new.yaml", GitFileStatus.Untracked),
+                new GitChange("partly.yaml", GitFileStatus.Modified, Index: GitIndexState.PartlyStaged),
+                new GitChange("staged.yaml", GitFileStatus.Modified, Index: GitIndexState.Staged),
+                new GitChange("unstaged.yaml", GitFileStatus.Modified),
+            },
+            status.Changes);
+        Assert.True(status.HasStagedChanges);
+    }
+
+    [Fact]
+    public async Task StageThenUnstage_MovesChangesInAndOutOfTheIndex_LeavingTheFiles()
+    {
+        var repository = InitRepository("repo");
+        Write(repository, "a.yaml", "name: A\n");
+        Write(repository, "gone.yaml", "name: Gone\n");
+        TestGit.CommitAll(repository, "first");
+        Write(repository, "a.yaml", "name: A2\n");
+        File.Delete(Path.Combine(repository, "gone.yaml"));
+        Write(repository, "new.yaml", "name: New\n");
+
+        var staged = await _git.StageAsync(repository, ["a.yaml", "gone.yaml", "new.yaml"]);
+
+        Assert.True(staged.IsSuccess, staged.Error?.Message);
+        Assert.Equal("M  a.yaml\nD  gone.yaml\nA  new.yaml\n", TestGit.Run(repository, "status", "--porcelain"));
+
+        var unstaged = await _git.UnstageAsync(repository, ["a.yaml", "gone.yaml", "new.yaml"]);
+
+        Assert.True(unstaged.IsSuccess, unstaged.Error?.Message);
+        Assert.Equal(" M a.yaml\n D gone.yaml\n?? new.yaml\n", TestGit.Run(repository, "status", "--porcelain"));
+        Assert.Equal("name: A2\n", File.ReadAllText(Path.Combine(repository, "a.yaml")));
+    }
+
+    [Fact]
+    public async Task Unstage_BeforeTheFirstCommit_TakesTheFileOutOfTheIndex()
+    {
+        var repository = InitRepository("repo");
+        Write(repository, "a.yaml", "name: A\n");
+        TestGit.Run(repository, "add", "a.yaml");
+
+        var result = await _git.UnstageAsync(repository, ["a.yaml"]);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Contains("?? a.yaml", TestGit.Run(repository, "status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task Stage_OfAPathInTheLocalFolder_IsRefused()
+    {
+        var repository = InitRepository("repo");
+
+        var result = await _git.StageAsync(repository, [".dynpost/secrets.yaml"]);
+
+        Assert.True(result.IsFailure);
+    }
+
+    [Fact]
+    public async Task CommitIndex_CommitsOnlyWhatIsStaged()
+    {
+        var repository = InitRepository("repo");
+        var workspace = Path.Combine(repository, "api");
+        Write(workspace, "a.yaml", "name: A\n");
+        Write(workspace, "b.yaml", "name: B\n");
+        Write(repository, "outside.txt", "outside\n");
+        TestGit.CommitAll(repository, "first");
+        Write(workspace, "a.yaml", "name: A2\n");
+        TestGit.Run(repository, "add", "api/a.yaml");
+        Write(workspace, "a.yaml", "name: A3\n");
+        Write(workspace, "b.yaml", "name: B2\n");
+        Write(repository, "outside.txt", "outside 2\n");
+        TestGit.Run(repository, "add", "outside.txt");
+
+        var result = await _git.CommitIndexAsync(workspace, Message("Edit A"));
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("api/a.yaml\n", CommittedFiles(repository));
+        Assert.Equal("name: A2\n", TestGit.Run(repository, "show", "HEAD:api/a.yaml"));
+        Assert.Equal("name: A3\n", File.ReadAllText(Path.Combine(workspace, "a.yaml")));
+        Assert.Equal(" M api/a.yaml\n M api/b.yaml\nM  outside.txt\n", TestGit.Run(repository, "status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task CommitIndex_BeforeTheFirstCommit_CommitsTheStagedFiles()
+    {
+        var repository = InitRepository("repo");
+        Write(repository, "a.yaml", "name: A\n");
+        Write(repository, "b.yaml", "name: B\n");
+        TestGit.Run(repository, "add", "a.yaml");
+
+        var result = await _git.CommitIndexAsync(repository, Message("Add A"));
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("a.yaml\n", TestGit.Run(repository, "ls-tree", "-r", "--name-only", "HEAD"));
+    }
+
+    [Fact]
+    public async Task Discard_OfAPartlyStagedFile_KeepsWhatIsStaged()
+    {
+        var repository = InitRepository("repo");
+        Write(repository, "a.yaml", "name: A\n");
+        TestGit.CommitAll(repository, "first");
+        Write(repository, "a.yaml", "name: A2\n");
+        TestGit.Run(repository, "add", "a.yaml");
+        Write(repository, "a.yaml", "name: A3\n");
+
+        var status = (await _git.GetStatusAsync(repository)).Value;
+        var result = await _git.DiscardChangesAsync(repository, status.Changes);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("name: A2\n", File.ReadAllText(Path.Combine(repository, "a.yaml")));
+        Assert.Equal("M  a.yaml\n", TestGit.Run(repository, "status", "--porcelain"));
+    }
+
+    [Fact]
     public async Task Push_WithSetUpstream_PublishesTheBranch()
     {
         var remote = InitBareRemote();
