@@ -299,3 +299,135 @@ describe('MockBackend environment.clone', () => {
     expect(missing).toMatchObject({ ok: false, error: { code: 'not_found' } });
   });
 });
+
+describe('MockBackend workspace, folders, git, settings and mcp', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  async function setup() {
+    const backend = new MockBackend();
+    const call = async (type: BridgeMessageType, payload?: unknown) => {
+      const reply = backend.handle({ id: '1', type, payload } as never);
+      await vi.advanceTimersByTimeAsync(1000);
+      const result = await reply;
+      if (!result.ok) throw new Error(`${type}: ${result.error.message}`);
+      return result.payload as never;
+    };
+    await call('workspace.open', { path: '/preview' });
+    return { backend, call };
+  }
+
+  it('handles folder, request, sharing, and globals operations', async () => {
+    const { call } = await setup();
+
+    const tree = await call('workspace.tree');
+    expect(tree).toBeTruthy();
+
+    await call('folder.create', { parent: 'requests', name: 'temp' });
+    await call('folder.rename', { path: 'requests/temp', name: 'renamed' });
+    await call('folder.duplicate', { path: 'requests/renamed' });
+    await call('folder.settings.load', { path: 'requests/renamed' });
+    await call('folder.settings.save', {
+      path: 'requests/renamed',
+      settings: {
+        headers: [{ key: 'X-Env', value: '1', enabled: true }],
+        auth: { type: 'none' },
+        variables: [],
+      },
+    });
+    await call('folder.settings.inherited', { path: 'requests/renamed' });
+    await call('folder.delete', { path: 'requests/renamed-copy' });
+
+    const created = (await call('request.create', {
+      folder: 'requests/renamed',
+      request: {
+        name: 'Ping',
+        method: 'GET',
+        url: 'https://api.test/ping',
+        params: [],
+        headers: [],
+        auth: { type: 'none' },
+        body: { type: 'none', content: '' },
+      },
+    })) as { path: string };
+    await call('request.duplicate', { path: created.path });
+    await call('sharing.set', { path: created.path, localOnly: true });
+    await call('request.viewFile', {
+      request: {
+        name: 'Ping',
+        method: 'GET',
+        url: 'https://api.test/ping',
+        params: [],
+        headers: [],
+        auth: { type: 'none' },
+        body: { type: 'none', content: '' },
+      },
+    });
+    await call('request.delete', { path: created.path });
+
+    const globals = await call('globals.load');
+    expect(globals).toBeTruthy();
+    await call('globals.save', {
+      globals: { variables: [{ name: 'api', value: 'v1', secret: false }] },
+    });
+  });
+
+  it('handles search, curl, environments, cookies, certificates, captures, and run plans', async () => {
+    const { call } = await setup();
+
+    await call('workspace.quickOpen', { query: 'users' });
+    await call('workspace.search', { query: 'users', matchCase: false, fuzzy: false });
+
+    await call('request.parseCurl', { command: 'curl -X POST https://api.test/items -d "{}"' });
+    await call('request.copyAsCurl', {
+      request: {
+        name: 'Ping',
+        method: 'GET',
+        url: 'https://api.test/ping',
+        params: [],
+        headers: [],
+        auth: { type: 'none' },
+        body: { type: 'none', content: '' },
+      },
+      resolve: false,
+      includeSecrets: false,
+      shell: 'posix',
+    });
+
+    const envs = (await call('environment.list')) as { environments: { id: string }[] };
+    const envId = envs.environments[0].id;
+    await call('environment.load', { id: envId });
+    await call('environment.select', { id: envId });
+    await call('cookie.list', { environment: envId });
+    await call('certificate.list', { environment: envId });
+    await call('capture.list', { environment: envId });
+
+    const plans = (await call('runPlan.list')) as { path: string }[];
+    await call('runPlan.open', { path: plans[0].path });
+    await call('runFolder.list');
+    await call('runSchedule.get', { path: plans[0].path });
+    await call('runSchedule.preview', { cron: '0 * * * *' });
+  });
+
+  it('handles settings, secrets, mcp, about, and window messages', async () => {
+    const { call } = await setup();
+
+    await call('settings.get');
+    await call('settings.setTheme', { theme: 'dark' });
+    await call('settings.setHistory', { enabled: true, maxEntries: 10, maxBodyBytes: 1024 });
+    await call('settings.setTitleBar', { native: false });
+    await call('settings.setActivityOrder', { order: ['explorer', 'git'] });
+
+    await call('secrets.getSettings');
+    await call('secrets.setSettings', { storage: 'file', useDotEnv: true });
+
+    await call('mcp.status');
+    await call('mcp.set', { enabled: true, port: 4999 });
+    await call('mcp.regenerateToken');
+
+    await call('about.get');
+    await call('window.get');
+    await call('window.toggleMaximize');
+    await call('workspace.exportFormats');
+  });
+});
