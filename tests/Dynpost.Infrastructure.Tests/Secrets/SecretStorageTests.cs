@@ -99,7 +99,7 @@ public sealed class SecretStorageTests : IDisposable
 
             await File.WriteAllTextAsync(Path.Combine(_root, ".env"), "token=changed\n");
             Assert.False((await values.CopyAsync(_root, other)).Value);
-            Assert.Equal("token=abc\n", File.ReadAllText(Path.Combine(other, ".env")));
+            Assert.Equal("token=abc\n", await File.ReadAllTextAsync(Path.Combine(other, ".env")));
         }
         finally
         {

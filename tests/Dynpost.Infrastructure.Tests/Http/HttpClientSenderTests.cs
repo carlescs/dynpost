@@ -815,28 +815,7 @@ public sealed class HttpClientSenderTests
                 {
                     var client = await listener.AcceptTcpClientAsync(stop.Token);
                     Interlocked.Increment(ref accepted);
-                    connections.Add(Task.Run(async () =>
-                    {
-                        using (client)
-                        {
-                            var stream = client.GetStream();
-                            var buffer = new byte[4096];
-                            var read = await stream.ReadAsync(buffer, stop.Token);
-                            if (read == 0)
-                            {
-                                return;
-                            }
-                            // Counted before writing: the client may assert as soon as it reads.
-                            Interlocked.Increment(ref answered);
-                            await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"), stop.Token);
-                            var next = await stream.ReadAsync(buffer, stop.Token);
-                            if (next == 0)
-                            {
-                                return;
-                            }
-                            client.Client.LingerState = new LingerOption(true, 0);
-                        }
-                    }));
+                    connections.Add(ServeOneThenResetAsync(client, () => Interlocked.Increment(ref answered), stop.Token));
                 }
             }
             catch (OperationCanceledException)
@@ -872,6 +851,27 @@ public sealed class HttpClientSenderTests
             stop.Cancel();
             listener.Stop();
             await serving;
+        }
+    }
+
+    private static async Task ServeOneThenResetAsync(TcpClient client, Action onAnswered, CancellationToken cancellationToken)
+    {
+        using (client)
+        {
+            var stream = client.GetStream();
+            var buffer = new byte[4096];
+            if (await stream.ReadAsync(buffer, cancellationToken) == 0)
+            {
+                return;
+            }
+            // Counted before writing: the client may assert as soon as it reads.
+            onAnswered();
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"), cancellationToken);
+            if (await stream.ReadAsync(buffer, cancellationToken) == 0)
+            {
+                return;
+            }
+            client.Client.LingerState = new LingerOption(true, 0);
         }
     }
 }
