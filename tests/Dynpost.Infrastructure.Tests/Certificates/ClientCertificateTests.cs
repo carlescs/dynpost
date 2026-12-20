@@ -27,7 +27,7 @@ public sealed class ClientCertificateTests : IDisposable
 
         Assert.Equal(["dev.yaml"], loaded.Keys);
         Assert.Equal(certificates["dev.yaml"], loaded["dev.yaml"]);
-        Assert.Contains(".dynpost/", File.ReadAllText(Path.Combine(_root, ".gitignore")));
+        Assert.Contains(".dynpost/", await File.ReadAllTextAsync(Path.Combine(_root, ".gitignore")));
 
         Assert.True((await store.SaveAsync(_root, new Dictionary<string, IReadOnlyList<ClientCertificateSetting>>())).IsSuccess);
         Assert.False(File.Exists(Path.Combine(_root, ".dynpost", JsonClientCertificateStore.FileName)));

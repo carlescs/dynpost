@@ -54,8 +54,8 @@ public sealed class JsonHistoryStoreTests : IDisposable
         Assert.Equal(first.Entry, loaded!.Entry);
         Assert.Equal("""{"id":1}""", loaded.Response.Body);
         Assert.Equal(first.Response.Headers, loaded.Response.Headers);
-        Assert.Equal(".dynpost/\n", File.ReadAllText(Path.Combine(_root, ".gitignore")));
-        var index = File.ReadAllText(Path.Combine(HistoryFolder, JsonHistoryStore.IndexFileName));
+        Assert.Equal(".dynpost/\n", await File.ReadAllTextAsync(Path.Combine(_root, ".gitignore")));
+        var index = await File.ReadAllTextAsync(Path.Combine(HistoryFolder, JsonHistoryStore.IndexFileName));
         Assert.EndsWith("]\n}\n", index);
         Assert.DoesNotContain("\r", index);
         Assert.Empty(await IdsAsync("users/other.yaml"));
@@ -156,7 +156,7 @@ public sealed class JsonHistoryStoreTests : IDisposable
     public async Task UnreadableIndex_ReadsAsEmpty()
     {
         Directory.CreateDirectory(HistoryFolder);
-        File.WriteAllText(Path.Combine(HistoryFolder, JsonHistoryStore.IndexFileName), "not json");
+        await File.WriteAllTextAsync(Path.Combine(HistoryFolder, JsonHistoryStore.IndexFileName), "not json");
 
         Assert.Empty(await IdsAsync("a.yaml"));
         var entry = await AddAsync("a.yaml");

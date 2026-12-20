@@ -47,7 +47,7 @@ public sealed class FileSystemWorkingTreeWatcherTests : IDisposable
     public async Task ACommit_ReportsNoWorkspaceFiles()
     {
         var workspace = Repository("api");
-        File.WriteAllText(Path.Combine(workspace, "requests", "health.yaml"), "name: Health\n");
+        await File.WriteAllTextAsync(Path.Combine(workspace, "requests", "health.yaml"), "name: Health\n");
         TestGit.Run(workspace, "add", ".");
         using var changes = new Changes();
         using var watch = _watcher.Watch(workspace, changes.Report);
@@ -95,7 +95,7 @@ public sealed class FileSystemWorkingTreeWatcherTests : IDisposable
     public async Task ACommitMadeWithOtherGitTools_IsReported()
     {
         var workspace = Repository("api");
-        File.WriteAllText(Path.Combine(workspace, "requests", "health.yaml"), "name: Health\n");
+        await File.WriteAllTextAsync(Path.Combine(workspace, "requests", "health.yaml"), "name: Health\n");
         TestGit.Run(workspace, "add", ".");
         using var changes = new Changes();
         using var watch = _watcher.Watch(workspace, changes.Report);
@@ -111,7 +111,7 @@ public sealed class FileSystemWorkingTreeWatcherTests : IDisposable
         var repository = Repository("repo");
         var workspace = Path.Combine(repository, "api");
         Directory.CreateDirectory(workspace);
-        File.WriteAllText(Path.Combine(repository, "other.txt"), "x\n");
+        await File.WriteAllTextAsync(Path.Combine(repository, "other.txt"), "x\n");
         TestGit.Run(repository, "add", ".");
         using var changes = new Changes();
         using var watch = _watcher.Watch(workspace, changes.Report);

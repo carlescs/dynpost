@@ -22,7 +22,7 @@ public sealed class GitWorktreeTests : IDisposable
         var added = await _git.AddWorktreeAsync(workspace, folder, "feature", createBranch: false);
 
         Assert.True(added.IsSuccess, added.Error?.Message);
-        Assert.Equal("name: A\n", File.ReadAllText(Path.Combine(folder, "api", "a.yaml")));
+        Assert.Equal("name: A\n", await File.ReadAllTextAsync(Path.Combine(folder, "api", "a.yaml")));
         var list = await _git.ListWorktreesAsync(workspace);
         Assert.True(list.IsSuccess, list.Error?.Message);
         Assert.Equal(2, list.Value.Count);
@@ -44,7 +44,7 @@ public sealed class GitWorktreeTests : IDisposable
 
         // Ignored local files don't count as changes.
         Directory.CreateDirectory(Path.Combine(linked.WorkspaceFolder, ".dynpost"));
-        File.WriteAllText(Path.Combine(linked.WorkspaceFolder, ".dynpost", "secrets.yaml"), "x: y\n");
+        await File.WriteAllTextAsync(Path.Combine(linked.WorkspaceFolder, ".dynpost", "secrets.yaml"), "x: y\n");
         var removed = await _git.RemoveWorktreeAsync(workspace, linked, force: false);
 
         Assert.True(removed.IsSuccess, removed.Error?.Message);
@@ -90,12 +90,12 @@ public sealed class GitWorktreeTests : IDisposable
         var (_, workspace) = InitRepositoryWithWorkspace();
         var folder = _temp.Combine("taken");
         Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "file.txt"), "mine\n");
+        await File.WriteAllTextAsync(Path.Combine(folder, "file.txt"), "mine\n");
 
         var added = await _git.AddWorktreeAsync(workspace, folder, "other", createBranch: true);
 
         Assert.Equal(GitErrors.WorktreeFolderExistsCode, added.Error?.Code);
-        Assert.Equal("mine\n", File.ReadAllText(Path.Combine(folder, "file.txt")));
+        Assert.Equal("mine\n", await File.ReadAllTextAsync(Path.Combine(folder, "file.txt")));
     }
 
     [Fact]
@@ -104,7 +104,7 @@ public sealed class GitWorktreeTests : IDisposable
         var (_, workspace) = InitRepositoryWithWorkspace();
         Assert.True((await _git.AddWorktreeAsync(workspace, _temp.Combine("repo-x"), "x", true)).IsSuccess);
         var linked = (await _git.ListWorktreesAsync(workspace)).Value.Single(w => w.Branch == "x");
-        File.WriteAllText(Path.Combine(linked.WorkspaceFolder, "new.yaml"), "name: New\n");
+        await File.WriteAllTextAsync(Path.Combine(linked.WorkspaceFolder, "new.yaml"), "name: New\n");
 
         var kept = await _git.RemoveWorktreeAsync(workspace, linked, force: false);
         Assert.Equal(GitErrors.WorktreeHasChangesCode, kept.Error?.Code);

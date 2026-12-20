@@ -821,11 +821,19 @@ public sealed class HttpClientSenderTests
                         {
                             var stream = client.GetStream();
                             var buffer = new byte[4096];
-                            await stream.ReadAsync(buffer, stop.Token);
+                            var read = await stream.ReadAsync(buffer, stop.Token);
+                            if (read == 0)
+                            {
+                                return;
+                            }
                             // Counted before writing: the client may assert as soon as it reads.
                             Interlocked.Increment(ref answered);
                             await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"), stop.Token);
-                            await stream.ReadAsync(buffer, stop.Token);
+                            var next = await stream.ReadAsync(buffer, stop.Token);
+                            if (next == 0)
+                            {
+                                return;
+                            }
                             client.Client.LingerState = new LingerOption(true, 0);
                         }
                     }));

@@ -65,11 +65,11 @@ public class DuplicateUseCaseTests
     public async Task DuplicateRequest_ConcurrentCopiesGetTheirOwnFiles()
     {
         var path = P("requests/get-user.yaml");
-        var written = new HashSet<WorkspacePath>();
+        var written = new System.Collections.Concurrent.ConcurrentDictionary<WorkspacePath, byte>();
         _repository.FileExists(Root, Arg.Any<WorkspacePath>()).Returns(call =>
         {
             var candidate = call.ArgAt<WorkspacePath>(1);
-            lock (written) return candidate == path || written.Contains(candidate);
+            return candidate == path || written.ContainsKey(candidate);
         });
         _repository.ReadRequestAsync(Root, path, Arg.Any<CancellationToken>())
             .Returns(new HttpRequestDefinition("Get user", RequestMethod.Get, "/users/1"));
@@ -77,7 +77,7 @@ public class DuplicateUseCaseTests
             .Returns(async call =>
             {
                 await Task.Delay(20);
-                lock (written) written.Add(call.ArgAt<WorkspacePath>(1));
+                written.TryAdd(call.ArgAt<WorkspacePath>(1), 0);
                 return Result<bool>.Success(true);
             });
 

@@ -34,8 +34,8 @@ public sealed class JsonOAuth2TokenStoreTests : IDisposable
         Assert.Equal(["", "dev.yaml", "prod.yaml"], loaded.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(Token, loaded["dev.yaml"]["a"]);
         Assert.Equal(tokens["prod.yaml"]["b"], loaded["prod.yaml"]["b"]);
-        Assert.Equal(".dynpost/\n", File.ReadAllText(Path.Combine(_root, ".gitignore")));
-        var json = File.ReadAllText(FilePath);
+        Assert.Equal(".dynpost/\n", await File.ReadAllTextAsync(Path.Combine(_root, ".gitignore")));
+        var json = await File.ReadAllTextAsync(FilePath);
         Assert.True(json.IndexOf("\"a\"", StringComparison.Ordinal) < json.IndexOf("\"z\"", StringComparison.Ordinal));
         Assert.DoesNotContain("refreshToken\": null", json);
         Assert.EndsWith("}\n", json);
@@ -59,7 +59,7 @@ public sealed class JsonOAuth2TokenStoreTests : IDisposable
     public async Task Load_InvalidFile_IsAnError()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, "[1, 2");
+        await File.WriteAllTextAsync(FilePath, "[1, 2");
 
         Assert.Equal(ErrorCodes.InvalidFile, (await _store.LoadAsync(_root)).Error?.Code);
     }

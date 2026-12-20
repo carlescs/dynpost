@@ -39,7 +39,7 @@ public sealed class GitCliServiceTests : IDisposable
 
         Assert.True(result.IsSuccess, result.Error?.Message);
         Assert.True(Directory.Exists(Path.Combine(workspace, ".git")));
-        Assert.Equal(".dynpost/\n", File.ReadAllText(Path.Combine(workspace, ".gitignore")));
+        Assert.Equal(".dynpost/\n", await File.ReadAllTextAsync(Path.Combine(workspace, ".gitignore")));
         var status = await _git.GetStatusAsync(workspace);
         Assert.True(status.IsSuccess, status.Error?.Message);
         Assert.Equal([".gitignore", "health.yaml"], status.Value.Changes.Select(c => c.Path).Order());
@@ -60,7 +60,7 @@ public sealed class GitCliServiceTests : IDisposable
         Assert.True(result.IsSuccess, result.Error?.Message);
         Assert.True(result.Value);
         Assert.Equal(["requests"], new DirectoryInfo(workspace).EnumerateDirectories().Select(d => d.Name).Where(n => n != ".git"));
-        Assert.Equal("name: Draft\n", File.ReadAllText(Path.Combine(workspace, "requests", "draft.yaml")));
+        Assert.Equal("name: Draft\n", await File.ReadAllTextAsync(Path.Combine(workspace, "requests", "draft.yaml")));
         Assert.Equal("requests/health.yaml\n", TestGit.Run(workspace, "ls-files"));
     }
 
@@ -96,7 +96,7 @@ public sealed class GitCliServiceTests : IDisposable
         var result = await _git.CloneAsync(Url(source), destination);
 
         Assert.True(result.IsSuccess, result.Error?.Message);
-        Assert.Equal("name: Health\n", File.ReadAllText(Path.Combine(destination, "requests", "health.yaml")));
+        Assert.Equal("name: Health\n", await File.ReadAllTextAsync(Path.Combine(destination, "requests", "health.yaml")));
         Assert.Equal(TestGit.Head(source), TestGit.Head(destination));
     }
 
@@ -111,7 +111,7 @@ public sealed class GitCliServiceTests : IDisposable
         var result = await _git.CloneAsync(Url(source), destination);
 
         Assert.Equal(GitErrors.CloneDestinationExistsCode, result.Error?.Code);
-        Assert.Equal("mine", File.ReadAllText(Path.Combine(destination, "notes.txt")));
+        Assert.Equal("mine", await File.ReadAllTextAsync(Path.Combine(destination, "notes.txt")));
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public sealed class GitCliServiceTests : IDisposable
         var result = await _git.InitAsync(workspace);
 
         Assert.True(result.IsSuccess, result.Error?.Message);
-        Assert.Equal("*.log\n.dynpost/\n", File.ReadAllText(Path.Combine(workspace, ".gitignore")));
+        Assert.Equal("*.log\n.dynpost/\n", await File.ReadAllTextAsync(Path.Combine(workspace, ".gitignore")));
     }
 
     [Fact]
@@ -152,7 +152,7 @@ public sealed class GitCliServiceTests : IDisposable
         var result = await _git.InitAsync(workspace);
 
         Assert.True(result.IsSuccess, result.Error?.Message);
-        Assert.Equal("/.dynpost\r\nbin/\r\n", File.ReadAllText(Path.Combine(workspace, ".gitignore")));
+        Assert.Equal("/.dynpost\r\nbin/\r\n", await File.ReadAllTextAsync(Path.Combine(workspace, ".gitignore")));
     }
 
     [Fact]
@@ -260,7 +260,7 @@ public sealed class GitCliServiceTests : IDisposable
         var result = await _git.DiscardChangesAsync(repository, status.Changes.Where(c => c.Path != "keep.yaml").ToList());
 
         Assert.True(result.IsSuccess, result.Error?.Message);
-        Assert.Equal("name: Edited\n", File.ReadAllText(Path.Combine(repository, "edited.yaml")));
+        Assert.Equal("name: Edited\n", await File.ReadAllTextAsync(Path.Combine(repository, "edited.yaml")));
         Assert.True(File.Exists(Path.Combine(repository, "deleted.yaml")));
         Assert.True(File.Exists(Path.Combine(repository, "old.yaml")));
         Assert.False(File.Exists(Path.Combine(repository, "renamed.yaml")));
@@ -284,7 +284,7 @@ public sealed class GitCliServiceTests : IDisposable
 
         Assert.True(result.IsSuccess, result.Error?.Message);
         Assert.False(File.Exists(Path.Combine(repository, "debug.log")));
-        Assert.Equal("*.log\n", File.ReadAllText(Path.Combine(repository, ".gitignore")));
+        Assert.Equal("*.log\n", await File.ReadAllTextAsync(Path.Combine(repository, ".gitignore")));
     }
 
     [Theory]
@@ -347,7 +347,7 @@ public sealed class GitCliServiceTests : IDisposable
             // A case-sensitive file system: the old name finds the files, as on Windows and macOS.
             TestGit.Run(repository, "config", "core.ignorecase", "true");
             Directory.CreateSymbolicLink(Path.Combine(repository, "Requests"), "requests");
-            File.AppendAllText(Path.Combine(repository, ".git", "info", "exclude"), "/Requests\n");
+            await File.AppendAllTextAsync(Path.Combine(repository, ".git", "info", "exclude"), "/Requests\n");
         }
 
         var result = await _git.CommitAsync(repository, Message("Rename"), paths: null);
@@ -428,7 +428,7 @@ public sealed class GitCliServiceTests : IDisposable
 
         Assert.True(unstaged.IsSuccess, unstaged.Error?.Message);
         Assert.Equal(" M a.yaml\n D gone.yaml\n?? new.yaml\n", TestGit.Run(repository, "status", "--porcelain"));
-        Assert.Equal("name: A2\n", File.ReadAllText(Path.Combine(repository, "a.yaml")));
+        Assert.Equal("name: A2\n", await File.ReadAllTextAsync(Path.Combine(repository, "a.yaml")));
     }
 
     [Fact]
@@ -475,7 +475,7 @@ public sealed class GitCliServiceTests : IDisposable
         Assert.True(result.IsSuccess, result.Error?.Message);
         Assert.Equal("api/a.yaml\n", CommittedFiles(repository));
         Assert.Equal("name: A2\n", TestGit.Run(repository, "show", "HEAD:api/a.yaml"));
-        Assert.Equal("name: A3\n", File.ReadAllText(Path.Combine(workspace, "a.yaml")));
+        Assert.Equal("name: A3\n", await File.ReadAllTextAsync(Path.Combine(workspace, "a.yaml")));
         Assert.Equal(" M api/a.yaml\n M api/b.yaml\nM  outside.txt\n", TestGit.Run(repository, "status", "--porcelain"));
     }
 
@@ -507,7 +507,7 @@ public sealed class GitCliServiceTests : IDisposable
         var result = await _git.DiscardChangesAsync(repository, status.Changes);
 
         Assert.True(result.IsSuccess, result.Error?.Message);
-        Assert.Equal("name: A2\n", File.ReadAllText(Path.Combine(repository, "a.yaml")));
+        Assert.Equal("name: A2\n", await File.ReadAllTextAsync(Path.Combine(repository, "a.yaml")));
         Assert.Equal("M  a.yaml\n", TestGit.Run(repository, "status", "--porcelain"));
     }
 
@@ -545,7 +545,7 @@ public sealed class GitCliServiceTests : IDisposable
         Assert.Equal(PullOutcome.Updated, pull.Value);
         Assert.True(again.IsSuccess, again.Error?.Message);
         Assert.Equal(PullOutcome.UpToDate, again.Value);
-        Assert.Equal("name: A changed\n", File.ReadAllText(Path.Combine(bob, "a.yaml")));
+        Assert.Equal("name: A changed\n", await File.ReadAllTextAsync(Path.Combine(bob, "a.yaml")));
     }
 
     [Fact]
@@ -580,7 +580,7 @@ public sealed class GitCliServiceTests : IDisposable
         var status = (await _git.GetStatusAsync(bob)).Value;
         Assert.True(status.IsMerging);
         Assert.Equal(new[] { new GitChange("a.yaml", GitFileStatus.Conflicted) }, status.Changes);
-        Assert.Contains("<<<<<<<", File.ReadAllText(Path.Combine(bob, "a.yaml")));
+        Assert.Contains("<<<<<<<", await File.ReadAllTextAsync(Path.Combine(bob, "a.yaml")));
     }
 
     [Fact]
@@ -609,7 +609,7 @@ public sealed class GitCliServiceTests : IDisposable
     {
         var bob = await ConflictedMergeAsync();
         var secret = _temp.Combine("secret.txt");
-        File.WriteAllText(secret, "password\n");
+        await File.WriteAllTextAsync(secret, "password\n");
         File.Delete(Path.Combine(bob, "a.yaml"));
         if (!TryCreateSymbolicLink(Path.Combine(bob, "a.yaml"), secret))
         {
@@ -632,7 +632,7 @@ public sealed class GitCliServiceTests : IDisposable
 
         Assert.True(theirs.IsSuccess, theirs.Error?.Message);
         Assert.True(deleted.IsSuccess, deleted.Error?.Message);
-        Assert.Equal("name: From Alice\n", File.ReadAllText(Path.Combine(bob, "a.yaml")));
+        Assert.Equal("name: From Alice\n", await File.ReadAllTextAsync(Path.Combine(bob, "a.yaml")));
         Assert.False(File.Exists(Path.Combine(bob, "d.yaml")));
         var status = (await _git.GetStatusAsync(bob)).Value;
         Assert.True(status.IsMerging);
@@ -657,7 +657,7 @@ public sealed class GitCliServiceTests : IDisposable
 
         Assert.True(edited.IsSuccess, edited.Error?.Message);
         Assert.True(ours.IsSuccess, ours.Error?.Message);
-        Assert.Equal("name: Changed by Bob\n", File.ReadAllText(Path.Combine(bob, "d.yaml")));
+        Assert.Equal("name: Changed by Bob\n", await File.ReadAllTextAsync(Path.Combine(bob, "d.yaml")));
         Assert.Equal("name: From Bob and Alice\n", TestGit.Run(bob, "show", ":a.yaml"));
         Assert.False((await _git.GetStatusAsync(bob)).Value.HasConflicts);
     }
@@ -674,7 +674,7 @@ public sealed class GitCliServiceTests : IDisposable
         Assert.False(status.IsMerging);
         Assert.Empty(status.Changes);
         Assert.Null(status.MergeMessage);
-        Assert.Equal("name: From Bob\n", File.ReadAllText(Path.Combine(bob, "a.yaml")));
+        Assert.Equal("name: From Bob\n", await File.ReadAllTextAsync(Path.Combine(bob, "a.yaml")));
     }
 
     /// <summary>
@@ -778,7 +778,7 @@ public sealed class GitCliServiceTests : IDisposable
     {
         var workspace = InitRepository("repo");
         var secret = _temp.Combine("secret.txt");
-        File.WriteAllText(secret, "password\n");
+        await File.WriteAllTextAsync(secret, "password\n");
         if (!TryCreateSymbolicLink(Path.Combine(workspace, "link.yaml"), secret))
         {
             return; // Creating links needs extra rights on Windows.
@@ -867,7 +867,7 @@ public sealed class GitCliServiceTests : IDisposable
 
         Assert.Equal(GitErrors.LocalChangesOverwrittenCode, pull.Error?.Code);
         Assert.Contains("a.yaml", pull.Error!.Message);
-        Assert.Equal("name: Unsaved work\n", File.ReadAllText(Path.Combine(bob, "a.yaml")));
+        Assert.Equal("name: Unsaved work\n", await File.ReadAllTextAsync(Path.Combine(bob, "a.yaml")));
     }
 
     [Fact]
@@ -1089,7 +1089,7 @@ public sealed class GitCliServiceTests : IDisposable
 
         Assert.True(fetch.IsSuccess, fetch.Error?.Message);
         Assert.Equal(1, (await _git.GetStatusAsync(bob)).Value.Behind);
-        Assert.Equal("name: A\n", File.ReadAllText(Path.Combine(bob, "a.yaml")));
+        Assert.Equal("name: A\n", await File.ReadAllTextAsync(Path.Combine(bob, "a.yaml")));
     }
 
     [Fact]
@@ -1098,7 +1098,7 @@ public sealed class GitCliServiceTests : IDisposable
         var repository = InitRepository("repo");
         Write(repository, "a.yaml", "name: A\n");
         var lockFile = Path.Combine(repository, ".git", "index.lock");
-        File.WriteAllText(lockFile, string.Empty);
+        await File.WriteAllTextAsync(lockFile, string.Empty);
         _ = Task.Delay(100).ContinueWith(_ => File.Delete(lockFile));
 
         var result = await _git.CommitAsync(repository, Message("Add A"), null);
@@ -1111,7 +1111,7 @@ public sealed class GitCliServiceTests : IDisposable
     {
         var repository = InitRepository("repo");
         Write(repository, "a.yaml", "name: A\n");
-        File.WriteAllText(Path.Combine(repository, ".git", "index.lock"), string.Empty);
+        await File.WriteAllTextAsync(Path.Combine(repository, ".git", "index.lock"), string.Empty);
 
         var result = await _git.CommitAsync(repository, Message("Add A"), null);
 
@@ -1241,7 +1241,7 @@ public sealed class GitCliServiceTests : IDisposable
 
         Assert.Equal(GitErrors.UncommittedChangesCode, result.Error?.Code);
         Assert.Contains("a.yaml", result.Error!.Message);
-        Assert.Equal("name: Mine\n", File.ReadAllText(Path.Combine(repository, "a.yaml")));
+        Assert.Equal("name: Mine\n", await File.ReadAllTextAsync(Path.Combine(repository, "a.yaml")));
     }
 
     [Fact]

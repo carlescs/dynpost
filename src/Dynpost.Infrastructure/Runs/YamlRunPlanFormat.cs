@@ -542,9 +542,9 @@ public sealed partial class YamlRunPlanFormat : IRunPlanFormat
                     break;
             }
 
-            foreach (var pattern in status.Where(p => !RunText.IsValidStatusPattern(p)))
+            if (status.FirstOrDefault(p => !RunText.IsValidStatusPattern(p)) is { } badPattern)
             {
-                throw new WorkspaceFileFormatException($"'{where}.status' has '{pattern}': use a status code such as 201 or a class such as 2xx.");
+                throw new WorkspaceFileFormatException($"'{where}.status' has '{badPattern}': use a status code such as 201 or a class such as 2xx.");
             }
 
             result[path] = new RunAssertion(
