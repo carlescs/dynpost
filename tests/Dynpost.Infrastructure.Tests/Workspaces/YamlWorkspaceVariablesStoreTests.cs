@@ -26,7 +26,7 @@ public sealed class YamlWorkspaceVariablesStoreTests : IDisposable
 
         Assert.False((await _store.WriteAsync(_root, read)).Value);
         Assert.True((await _store.WriteAsync(_root, [])).Value);
-        Assert.Equal("# workspace\nlayout: 2\n", File.ReadAllText(FilePath));
+        Assert.Equal("# workspace\nlayout: 2\n", await File.ReadAllTextAsync(FilePath));
     }
 
     [Fact]
