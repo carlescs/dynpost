@@ -111,4 +111,31 @@ public class OpenApiHarExportTests
         Assert.Contains(output.Warnings, w => w.Contains("get-user.yaml"));
         Assert.True(new HarExporter().NeedsExchanges);
     }
+
+    [Fact]
+    public void OpenApi_WritesAllBodyTypesAndServerVariables()
+    {
+        var textReq = new HttpRequestDefinition("Text", RequestMethod.Post, "https://{{host}}.example.com/text", body: new RequestBody(BodyType.Text, "hello"));
+        var gqlReq = new HttpRequestDefinition("GraphQL", RequestMethod.Post, "https://api.test/graphql", body: new RequestBody(BodyType.Graphql, "{ me { id } }", "{\"x\":1}"));
+        var binReq = new HttpRequestDefinition("Binary", RequestMethod.Put, "https://api.test/upload", body: new RequestBody(BodyType.Binary, "/tmp/f.bin"));
+        var formReq = new HttpRequestDefinition("Form", RequestMethod.Post, "https://api.test/form", body: new RequestBody(BodyType.Form, "") { Fields = [FormField.File("doc", "/tmp/a.pdf", "application/pdf"), new FormField("title", "Q1")] });
+        var urlReq = new HttpRequestDefinition("UrlEnc", RequestMethod.Post, "https://api.test/login", body: new RequestBody(BodyType.UrlEncoded, "") { Fields = [new FormField("u", "ada")] });
+        var badJsonReq = new HttpRequestDefinition("BadJson", RequestMethod.Post, "https://api.test/raw", body: new RequestBody(BodyType.Json, "{not-json"));
+
+        var col = new RequestCollection(
+            new CollectionFolder("api", [], [textReq, gqlReq, binReq, formReq, urlReq, badJsonReq]),
+            [new EnvironmentDefinition("Dev", [new EnvironmentVariable("host", "dev")])]);
+
+        var output = new OpenApiExporter().Export(col);
+        var doc = JsonNode.Parse(output.Content)!;
+
+        Assert.NotNull(doc["servers"]![0]!["url"]);
+        Assert.Equal("hello", (string?)doc["paths"]!["/text"]!["post"]!["requestBody"]!["content"]!["text/plain"]!["example"]);
+        Assert.Equal("{ me { id } }", (string?)doc["paths"]!["/graphql"]!["post"]!["requestBody"]!["content"]!["application/json"]!["example"]!["query"]);
+        Assert.Equal("binary", (string?)doc["paths"]!["/upload"]!["put"]!["requestBody"]!["content"]!["application/octet-stream"]!["schema"]!["format"]);
+        Assert.NotNull(doc["paths"]!["/form"]!["post"]!["requestBody"]!["content"]!["multipart/form-data"]);
+        Assert.NotNull(doc["paths"]!["/login"]!["post"]!["requestBody"]!["content"]!["application/x-www-form-urlencoded"]);
+        Assert.Equal("{not-json", (string?)doc["paths"]!["/raw"]!["post"]!["requestBody"]!["content"]!["application/json"]!["example"]);
+        Assert.Contains(output.Warnings, w => w.Contains("Binary"));
+    }
 }

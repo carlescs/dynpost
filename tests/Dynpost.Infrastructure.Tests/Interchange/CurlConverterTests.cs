@@ -143,4 +143,67 @@ public class CurlConverterTests
         Assert.Contains("-F 'f=@/tmp/r.pdf;type=application/pdf'", written);
         Assert.DoesNotContain("-X POST", written);
     }
+
+    [Fact]
+    public void Parse_HandlesJsonHeadCookiesAgentRefererAndBearerOption()
+    {
+        var json = Parse("curl --json '{\"ok\":true}' --url https://api.test/j").Request;
+        Assert.Equal(RequestMethod.Post, json.Method);
+        Assert.Equal(BodyType.Json, json.Body.Type);
+        Assert.Equal("{\"ok\":true}", json.Body.Content);
+
+        var head = Parse("curl -I https://api.test/ping").Request;
+        Assert.Equal(RequestMethod.Head, head.Method);
+
+        var opts = Parse("curl -A MyAgent -e https://ref.test -b 'a=1; b=2' --oauth2-bearer tok123 --max-redirs 3 -H 'X-Empty;' --connect-timeout 2 https://api.test").Request;
+        Assert.Equal(new BearerAuth("tok123"), opts.Auth);
+        Assert.Equal(3, opts.Settings.MaxRedirects);
+        Assert.Contains(new KeyValueEntry("User-Agent", "MyAgent"), opts.Headers);
+        Assert.Contains(new KeyValueEntry("Referer", "https://ref.test"), opts.Headers);
+        Assert.Contains(new KeyValueEntry("Cookie", "a=1; b=2"), opts.Headers);
+        Assert.Contains(new KeyValueEntry("X-Empty", string.Empty), opts.Headers);
+    }
+
+    [Fact]
+    public void Parse_HandlesBinaryFormStringAndEmptyFormContent()
+    {
+        var bin = Parse("curl --data-binary '@payload.bin' https://api.test/bin").Request;
+        Assert.Equal(RequestMethod.Post, bin.Method);
+        Assert.Equal(BodyType.Binary, bin.Body.Type);
+        Assert.Equal("payload.bin", bin.Body.Content);
+
+        var form = Parse("curl --form-string 'note=@not-a-file' https://api.test/f").Request;
+        Assert.Equal(BodyType.Form, form.Body.Type);
+        Assert.Equal([new FormField("note", "@not-a-file")], form.Body.Fields);
+    }
+
+    [Fact]
+    public void Write_HandlesFileBodyUrlEncodedDigestRedirectsHttp2AndMaxTime()
+    {
+        var fileCmd = new CurlCommand(
+            "POST",
+            "https://api.test/up",
+            [],
+            new CurlFileBody("/tmp/data.bin"),
+            ("ada", "pw"),
+            Digest: true,
+            FollowRedirects: true,
+            Http2: true,
+            MaxTime: TimeSpan.FromSeconds(12.5));
+        var fileWritten = _converter.Write(fileCmd, CurlShell.Posix);
+        Assert.Contains("--digest", fileWritten);
+        Assert.Contains("--data-binary @/tmp/data.bin", fileWritten);
+        Assert.Contains("-L", fileWritten);
+        Assert.Contains("--http2", fileWritten);
+        Assert.Contains("--max-time 12.5", fileWritten);
+
+        var urlEnc = new CurlCommand(
+            "POST",
+            "https://api.test/form",
+            [],
+            new CurlUrlEncodedBody([new FormField("a", "1"), new FormField("b", "2 3", Encode: true)]));
+        var urlWritten = _converter.Write(urlEnc, CurlShell.Posix);
+        Assert.Contains("--data-raw a=1", urlWritten);
+        Assert.Contains("--data-urlencode 'b=2 3'", urlWritten);
+    }
 }
