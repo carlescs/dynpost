@@ -29,8 +29,8 @@ public sealed class JsonCookieJarStoreTests : IDisposable
         Assert.Equal(["dev.yaml", "prod.yaml"], loaded.Keys.Order());
         Assert.Equal(jars["dev.yaml"], loaded["dev.yaml"]);
         Assert.Equal(jars["prod.yaml"], loaded["prod.yaml"]);
-        Assert.Equal(".dynpost/\n", File.ReadAllText(Path.Combine(_root, ".gitignore")));
-        var json = File.ReadAllText(FilePath);
+        Assert.Equal(".dynpost/\n", await File.ReadAllTextAsync(Path.Combine(_root, ".gitignore")));
+        var json = await File.ReadAllTextAsync(FilePath);
         Assert.EndsWith("}\n", json);
         Assert.DoesNotContain("\r", json);
         Assert.DoesNotContain("\"secure\": false", json);
@@ -51,7 +51,7 @@ public sealed class JsonCookieJarStoreTests : IDisposable
     public async Task Load_SkipsUnusableEntries()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, "{ \"dev.yaml\": [null, { \"name\": \"\" }, { \"name\": \"a\", \"domain\": \"x.test\" }], \"prod.yaml\": null }");
+        await File.WriteAllTextAsync(FilePath, "{ \"dev.yaml\": [null, { \"name\": \"\" }, { \"name\": \"a\", \"domain\": \"x.test\" }], \"prod.yaml\": null }");
 
         var loaded = (await _store.LoadAsync(_root)).Value;
 
@@ -63,7 +63,7 @@ public sealed class JsonCookieJarStoreTests : IDisposable
     public async Task Load_InvalidFile_IsReported()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, "[not, a, map");
+        await File.WriteAllTextAsync(FilePath, "[not, a, map");
 
         var result = await _store.LoadAsync(_root);
 

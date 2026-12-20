@@ -44,7 +44,7 @@ public sealed class JsonAppSettingsStoreTests : IDisposable
 
         Assert.True(save.IsSuccess, save.Error?.Message);
         Assert.Equal(new AppSettings(@"C:\work\my api"), await new JsonAppSettingsStore(file).LoadAsync());
-        Assert.Equal("{\n  \"lastWorkspacePath\": \"C:\\\\work\\\\my api\"\n}\n", File.ReadAllText(file).ReplaceLineEndings("\n"));
+        Assert.Equal("{\n  \"lastWorkspacePath\": \"C:\\\\work\\\\my api\"\n}\n", (await File.ReadAllTextAsync(file)).ReplaceLineEndings("\n"));
         Assert.False(File.Exists(file + ".tmp"));
     }
 
@@ -76,7 +76,7 @@ public sealed class JsonAppSettingsStoreTests : IDisposable
         var file = _temp.Combine("settings.json");
         await new JsonAppSettingsStore(file).SaveAsync(new AppSettings("/work/a", NativeTitleBar: true));
 
-        Assert.Equal(new AppSettings("/work/a", NativeTitleBar: true), new JsonAppSettingsStore(file).Load());
+        Assert.Equal(new AppSettings("/work/a", NativeTitleBar: true), await new JsonAppSettingsStore(file).LoadAsync());
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public sealed class JsonAppSettingsStoreTests : IDisposable
         var legacy = _temp.Combine("Missive", "settings.json");
         await new JsonAppSettingsStore(legacy).SaveAsync(new AppSettings("/work/a"));
 
-        Assert.Equal(new AppSettings("/work/a"), new JsonAppSettingsStore(_temp.Combine("Dynpost", "settings.json"), legacy).Load());
+        Assert.Equal(new AppSettings("/work/a"), await new JsonAppSettingsStore(_temp.Combine("Dynpost", "settings.json"), legacy).LoadAsync());
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public sealed class JsonAppSettingsStoreTests : IDisposable
     public async Task CorruptFile_LoadsTheDefaults()
     {
         var file = _temp.Combine("settings.json");
-        File.WriteAllText(file, "{ not json");
+        await File.WriteAllTextAsync(file, "{ not json");
 
         Assert.Equal(AppSettings.Default, await new JsonAppSettingsStore(file).LoadAsync());
     }

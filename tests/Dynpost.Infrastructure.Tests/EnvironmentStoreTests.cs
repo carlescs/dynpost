@@ -133,10 +133,10 @@ public sealed class EnvironmentStoreTests : IDisposable
         Assert.True(_store.Exists(_root, "dev.yaml"));
 
         var path = Path.Combine(_root, "environments", "dev.yaml");
-        File.WriteAllText(path, "# mine\nname: 'Development'\nvariables: { baseUrl: 'http://localhost:5000', empty: '' }\nsecrets: [apiToken]\n");
+        await File.WriteAllTextAsync(path, "# mine\nname: 'Development'\nvariables: { baseUrl: 'http://localhost:5000', empty: '' }\nsecrets: [apiToken]\n");
 
         Assert.False((await _store.WriteAsync(_root, "dev.yaml", Development)).Value);
-        Assert.StartsWith("# mine", File.ReadAllText(path));
+        Assert.StartsWith("# mine", await File.ReadAllTextAsync(path));
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public sealed class EnvironmentStoreTests : IDisposable
         Assert.Equal(["dev.yaml", "prod.yaml"], loaded.Value.Keys.Order());
         Assert.Equal("line1\nline2", loaded.Value["dev.yaml"]["token"]);
         Assert.Equal("p: #1", loaded.Value["prod.yaml"]["token"]);
-        Assert.Equal(".dynpost/\n", File.ReadAllText(Path.Combine(_root, ".gitignore")));
+        Assert.Equal(".dynpost/\n", await File.ReadAllTextAsync(Path.Combine(_root, ".gitignore")));
     }
 
     [Fact]
@@ -203,7 +203,7 @@ public sealed class EnvironmentStoreTests : IDisposable
         Assert.Equal("\"v1\"", (await store.LoadAsync(_root)).Value["dev.yaml"]["etag"]);
         Assert.Equal(
             "# Values captured from responses on this computer. Dynpost keeps this file out of git.\ndev.yaml:\n  etag: \"\\\"v1\\\"\"\n  token: t0k\n",
-            File.ReadAllText(Path.Combine(_root, ".dynpost", YamlCapturedValueStore.FileName)));
+            await File.ReadAllTextAsync(Path.Combine(_root, ".dynpost", YamlCapturedValueStore.FileName)));
         Assert.Empty((await _secrets.LoadAsync(_root)).Value);
     }
 
@@ -229,7 +229,7 @@ public sealed class EnvironmentStoreTests : IDisposable
         await _state.SaveAsync(_root, new WorkspaceState("dev.yaml"));
         await _state.SaveAsync(_root, new WorkspaceState("prod.yaml"));
 
-        Assert.Equal(expected, File.ReadAllText(Path.Combine(_root, ".gitignore")));
+        Assert.Equal(expected, await File.ReadAllTextAsync(Path.Combine(_root, ".gitignore")));
     }
 
     [Fact]
@@ -239,7 +239,7 @@ public sealed class EnvironmentStoreTests : IDisposable
 
         await _state.SaveAsync(_root, new WorkspaceState("dev.yaml"));
         Assert.Equal(new WorkspaceState("dev.yaml"), await _state.LoadAsync(_root));
-        Assert.Equal("environment: dev.yaml\n", File.ReadAllText(Path.Combine(_root, ".dynpost", "state.yaml")));
+        Assert.Equal("environment: dev.yaml\n", await File.ReadAllTextAsync(Path.Combine(_root, ".dynpost", "state.yaml")));
 
         await _state.SaveAsync(_root, WorkspaceState.Default);
         Assert.Equal(WorkspaceState.Default, await _state.LoadAsync(_root));

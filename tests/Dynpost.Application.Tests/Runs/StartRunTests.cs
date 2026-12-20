@@ -166,8 +166,8 @@ public class StartRunTests
         ExistingEnvironment("load.yaml", "load.test");
         UsePlan(Plan(threads: 1, iterations: 2) with { Environments = Environments("dev.yaml", "load.yaml") });
         UseHostRequest();
-        var hosts = new List<string>();
-        _sender.SendAsync(Arg.Do<OutgoingRequest>(r => { lock (hosts) hosts.Add(r.Url.Host); }), Arg.Any<CancellationToken>()).Returns(Response());
+        var hosts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        _sender.SendAsync(Arg.Do<OutgoingRequest>(r => hosts.Enqueue(r.Url.Host)), Arg.Any<CancellationToken>()).Returns(Response());
 
         var started = await Create().ExecuteAsync(PlanFile, false);
         var run = await RunToEndAsync(started.Value.RunId);
@@ -259,8 +259,8 @@ public class StartRunTests
         ExistingEnvironment("load.yaml", "load.test");
         UsePlan(Plan(threads: 1, iterations: 3) with { Environments = Environments("dev.yaml", "load.yaml"), EnvironmentOrder = RequestOrder.RoundRobin });
         UseHostRequest();
-        var hosts = new List<string>();
-        _sender.SendAsync(Arg.Do<OutgoingRequest>(r => { lock (hosts) hosts.Add(r.Url.Host); }), Arg.Any<CancellationToken>()).Returns(Response());
+        var hosts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        _sender.SendAsync(Arg.Do<OutgoingRequest>(r => hosts.Enqueue(r.Url.Host)), Arg.Any<CancellationToken>()).Returns(Response());
 
         var started = await Create().ExecuteAsync(PlanFile, false);
         await RunToEndAsync(started.Value.RunId);
@@ -557,14 +557,11 @@ public class StartRunTests
         UseBodyFiles(
             new RunBodyFile(WorkspacePath.Parse("perf/bodies/a.json"), "{\"n\":\"a\"}"),
             new RunBodyFile(WorkspacePath.Parse("perf/bodies/b.json"), "{\"n\":\"{{who}}\"}"));
-        var sent = new List<string>();
+        var sent = new System.Collections.Concurrent.ConcurrentQueue<string>();
         _sender.SendAsync(Arg.Any<OutgoingRequest>(), Arg.Any<CancellationToken>())
             .Returns(call =>
             {
-                lock (sent)
-                {
-                    sent.Add(((TextBody)call.Arg<OutgoingRequest>().Body!).Content);
-                }
+                sent.Enqueue(((TextBody)call.Arg<OutgoingRequest>().Body!).Content);
 
                 return Result<HttpResponseData>.Success(Response());
             });

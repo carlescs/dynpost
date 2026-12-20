@@ -44,7 +44,7 @@ public sealed class LocalOnlyGitTests : IDisposable
         Assert.True(commit.IsSuccess, commit.Error?.Message);
         Assert.Equal(".gitignore\nenvironments/local.yaml\n", CommittedFiles());
         Assert.DoesNotContain("environments/local.yaml", TestGit.Run(_workspace, "ls-files"));
-        Assert.Equal("name: Local\n", File.ReadAllText(Path.Combine(_workspace, "environments", "local.yaml")));
+        Assert.Equal("name: Local\n", await File.ReadAllTextAsync(Path.Combine(_workspace, "environments", "local.yaml")));
         Assert.Empty((await _git.GetStatusAsync(_workspace)).Value.Changes);
     }
 
@@ -63,7 +63,7 @@ public sealed class LocalOnlyGitTests : IDisposable
 
         Assert.True(commit.IsSuccess, commit.Error?.Message);
         Assert.Equal(".gitignore\nenvironments/local.yaml\nusers/get-user.yaml\n", CommittedFiles());
-        Assert.Equal("name: Local\n", File.ReadAllText(Path.Combine(_workspace, "environments", "local.yaml")));
+        Assert.Equal("name: Local\n", await File.ReadAllTextAsync(Path.Combine(_workspace, "environments", "local.yaml")));
         var status = (await _git.GetStatusAsync(_workspace)).Value;
         Assert.Equal(["environments/dev.yaml"], status.Changes.Select(c => c.Path));
         Assert.Equal("M  environments/dev.yaml\n", TestGit.Run(_workspace, "status", "--porcelain"));
@@ -104,7 +104,7 @@ public sealed class LocalOnlyGitTests : IDisposable
         var restored = await _git.RestoreTrackingAsync(_workspace, "environments/local.yaml");
 
         Assert.True(restored.IsSuccess, restored.Error?.Message);
-        Assert.Equal(".dynpost/\n", File.ReadAllText(Path.Combine(_workspace, ".gitignore")));
+        Assert.Equal(".dynpost/\n", await File.ReadAllTextAsync(Path.Combine(_workspace, ".gitignore")));
         Assert.Empty((await _git.GetStatusAsync(_workspace)).Value.Changes);
     }
 

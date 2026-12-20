@@ -31,7 +31,7 @@ public sealed class SecretStorageTests : IDisposable
         Assert.True((await store.SaveAsync(_root, Of("dev.yaml", "token", "s3cr3t"))).IsSuccess);
 
         Assert.Equal("s3cr3t", Assert.Single(_keychain.Values).Value);
-        var index = File.ReadAllText(Path.Combine(_root, ".dynpost", KeychainSecretStore.IndexFileName));
+        var index = await File.ReadAllTextAsync(Path.Combine(_root, ".dynpost", KeychainSecretStore.IndexFileName));
         Assert.Contains("token", index);
         Assert.DoesNotContain("s3cr3t", index);
         Assert.Equal("s3cr3t", (await new KeychainSecretStore(_keychain).LoadAsync(_root)).Value["dev.yaml"]["token"]);
@@ -74,7 +74,7 @@ public sealed class SecretStorageTests : IDisposable
     [Fact]
     public async Task DotEnv_IsReadOnlyWhenTurnedOn()
     {
-        File.WriteAllText(Path.Combine(_root, ".env"), "token=abc\n");
+        await File.WriteAllTextAsync(Path.Combine(_root, ".env"), "token=abc\n");
         var values = new DotEnvValues(_settings);
 
         Choose(SecretStorages.File, useDotEnv: false);
@@ -93,11 +93,11 @@ public sealed class SecretStorageTests : IDisposable
             var values = new DotEnvValues(_settings);
             Assert.False((await values.CopyAsync(_root, other)).Value);
 
-            File.WriteAllText(Path.Combine(_root, ".env"), "token=abc\n");
+            await File.WriteAllTextAsync(Path.Combine(_root, ".env"), "token=abc\n");
             Assert.True((await values.CopyAsync(_root, other)).Value);
-            Assert.Equal("token=abc\n", File.ReadAllText(Path.Combine(other, ".env")));
+            Assert.Equal("token=abc\n", await File.ReadAllTextAsync(Path.Combine(other, ".env")));
 
-            File.WriteAllText(Path.Combine(_root, ".env"), "token=changed\n");
+            await File.WriteAllTextAsync(Path.Combine(_root, ".env"), "token=changed\n");
             Assert.False((await values.CopyAsync(_root, other)).Value);
             Assert.Equal("token=abc\n", File.ReadAllText(Path.Combine(other, ".env")));
         }

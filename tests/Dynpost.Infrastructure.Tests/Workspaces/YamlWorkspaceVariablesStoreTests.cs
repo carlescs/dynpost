@@ -15,12 +15,12 @@ public sealed class YamlWorkspaceVariablesStoreTests : IDisposable
     [Fact]
     public async Task Write_KeepsTheOtherKeysAndReplacesTheGlobals()
     {
-        File.WriteAllText(FilePath, "# workspace\nlayout: 2\nvariables:\n  old: x\nsecrets:\n  - gone\n");
+        await File.WriteAllTextAsync(FilePath, "# workspace\nlayout: 2\nvariables:\n  old: x\nsecrets:\n  - gone\n");
 
         var written = await _store.WriteAsync(_root, [new EnvironmentVariable("host", "api.test"), new EnvironmentVariable("token", "s3cr3t", Secret: true)]);
 
         Assert.True(written.Value);
-        Assert.Equal("# workspace\nlayout: 2\nvariables:\n  host: api.test\nsecrets:\n  - token\n", File.ReadAllText(FilePath));
+        Assert.Equal("# workspace\nlayout: 2\nvariables:\n  host: api.test\nsecrets:\n  - token\n", await File.ReadAllTextAsync(FilePath));
         var read = (await _store.ReadAsync(_root)).Value;
         Assert.Equal([new EnvironmentVariable("host", "api.test"), new EnvironmentVariable("token", "", Secret: true)], read);
 
