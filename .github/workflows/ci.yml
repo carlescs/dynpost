@@ -50,8 +50,14 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
       - run: npm run format:check
-      - run: npm test -- --watch=false
+      - run: npm test -- --watch=false --coverage --coverage-reporters=lcovonly
       - run: npm run build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-client
+          path: src/Dynpost.Client/coverage/dynpost-client/lcov.info
+          if-no-files-found: error
 
   backend:
     name: Build and test (${{ matrix.os }})
@@ -75,7 +81,21 @@ jobs:
           cache-dependency-path: src/Dynpost.Client/package-lock.json
 
       - run: dotnet build Dynpost.sln -c Release
-      - run: dotnet test Dynpost.sln -c Release --no-build
+
+      - name: Test
+        if: matrix.os == 'ubuntu-latest'
+        run: dotnet test Dynpost.sln -c Release --no-build --collect:"XPlat Code Coverage" --results-directory coverage/backend
+
+      - name: Test
+        if: matrix.os != 'ubuntu-latest'
+        run: dotnet test Dynpost.sln -c Release --no-build
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: coverage-backend
+          path: coverage/backend/**/coverage.cobertura.xml
+          if-no-files-found: error
 
   # Scans the repository with the latest released Lydius CLI. Needs the LYDIUS_TOKEN secret (the
   # project's CI token); without it (fork and Dependabot PRs get no secrets) the job does nothing.
@@ -83,6 +103,7 @@ jobs:
   # fail the run.
   lydius:
     name: Lydius scan
+    needs: [client, backend]
     if: ${{ !github.event.pull_request.head.repo.fork }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -106,6 +127,15 @@ jobs:
 
       - uses: actions/checkout@v7
         if: steps.token.outputs.present == 'true'
+        with:
+          # Full history lets Lydius diff against the baseline commit for new-code coverage.
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        if: steps.token.outputs.present == 'true'
+        with:
+          pattern: coverage-*
+          path: coverage
 
       - uses: actions/setup-dotnet@v6
         if: steps.token.outputs.present == 'true'
