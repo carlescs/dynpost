@@ -73,15 +73,12 @@ public sealed class ExportWorkspace(
             return variables.Error!;
         }
 
-        var folder = await ToFolderAsync(
+        var context = new FolderExportContext(
             root.Value,
-            name,
-            WorkspaceLayout.RequestsRoot,
-            entries.Value,
             warnings,
             foldersWithVariables,
-            exchanges is null ? null : (exchanges, variables.Value),
-            cancellationToken);
+            exchanges is null ? null : (exchanges, variables.Value));
+        var folder = await ToFolderAsync(context, name, WorkspaceLayout.RequestsRoot, entries.Value, cancellationToken);
 
         var exported = request.IncludeEnvironments
             ? await EnvironmentsAsync(root.Value, warnings, cancellationToken)
@@ -197,24 +194,21 @@ public sealed class ExportWorkspace(
         folder.Requests.Count(r => r.Captures.Count > 0) + folder.Folders.Sum(CountCapturing);
 
     private async Task<CollectionFolder> ToFolderAsync(
-        string root,
+        FolderExportContext context,
         string name,
         WorkspacePath path,
         IReadOnlyList<WorkspaceEntry> entries,
-        List<string> warnings,
-        List<WorkspacePath> withVariables,
-        (List<ExportedExchange> List, ActiveVariables Variables)? exchanges,
         CancellationToken cancellationToken)
     {
-        var inherited = await inheritance.ForFolderAsync(root, path, cancellationToken);
+        var inherited = await inheritance.ForFolderAsync(context.Root, path, cancellationToken);
         if (inherited.IsSuccess && inherited.Value.Variables.Any(variable => variable.Folder == path))
         {
-            withVariables.Add(path);
+            context.FoldersWithVariables.Add(path);
         }
 
         if (!inherited.IsSuccess)
         {
-            warnings.Add($"The requests in '{path}' were exported without their folder defaults: {inherited.Error!.Message}");
+            context.Warnings.Add($"The requests in '{path}' were exported without their folder defaults: {inherited.Error!.Message}");
         }
 
         var defaults = inherited.IsSuccess ? inherited.Value : InheritedDefaults.None;
@@ -225,25 +219,31 @@ public sealed class ExportWorkspace(
             switch (entry)
             {
                 case FolderEntry folder:
-                    folders.Add(await ToFolderAsync(root, folder.Path.FileName, folder.Path, folder.Children, warnings, withVariables, exchanges, cancellationToken));
+                    folders.Add(await ToFolderAsync(context, folder.Path.FileName, folder.Path, folder.Children, cancellationToken));
                     break;
                 case RequestFileEntry { Request.IsSuccess: true } file:
                     var applied = defaults.Apply(file.Request.Value);
                     requests.Add(applied);
-                    if (exchanges is { } recorded)
+                    if (context.Exchanges is { } recorded)
                     {
-                        recorded.List.Add(await ExchangeAsync(root, file.Path, applied, defaults, recorded.Variables, cancellationToken));
+                        recorded.List.Add(await ExchangeAsync(context.Root, file.Path, applied, defaults, recorded.Variables, cancellationToken));
                     }
 
                     break;
                 case RequestFileEntry file:
-                    warnings.Add($"Skipped '{file.Path}': {file.Request.Error!.Message}");
+                    context.Warnings.Add($"Skipped '{file.Path}': {file.Request.Error!.Message}");
                     break;
             }
         }
 
         return new CollectionFolder(name, folders, requests);
     }
+
+    private sealed record FolderExportContext(
+        string Root,
+        List<string> Warnings,
+        List<WorkspacePath> FoldersWithVariables,
+        (List<ExportedExchange> List, ActiveVariables Variables)? Exchanges);
 
     /// <summary>
     /// A request resolved as it is sent (secrets and credentials masked), with the latest response
