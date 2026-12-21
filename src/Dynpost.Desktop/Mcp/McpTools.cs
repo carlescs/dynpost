@@ -80,18 +80,18 @@ internal static class McpTools
                 "Lists the workspace open in Dynpost: its name, folder and the tree of requests (in requests/) and their collection folders. "
                 + "Paths are relative to the workspace folder, with / separators (requests/users/get-user.yaml).",
                 (_, ct) => Use<GetWorkspaceTree>().ExecuteAsync(ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<SearchWorkspaceArguments, WorkspaceSearchDto>(
                 "search_workspace", "Search workspace",
                 "Searches the text of every request file (URLs, parameters, headers, bodies, descriptions) and returns the matching lines, "
                 + $"grouped by request file (or, with fuzzy, the closest files first). Lines are numbered from 1 and shown without their indentation. Stops after {SearchWorkspace.MaxLines} lines (truncated).",
                 (p, ct) => Use<SearchWorkspace>().ExecuteAsync(p.Query, p.MatchCase ?? false, p.Fuzzy ?? false, ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<PathArguments, RequestDto>(
                 "read_request", "Read request",
                 "Reads a saved request file. " + RequestShape,
                 (p, ct) => Use<LoadRequest>().ExecuteAsync(p.Path, ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<CreateRequestArguments, SavedRequestDto>(
                 "create_request", "Create request",
                 "Saves a new request in a folder of requests/ (requests itself for the top level); the file is named after the request. "
@@ -104,7 +104,7 @@ internal static class McpTools
                 + "Returns its (possibly new) path. " + RequestShape,
                 (p, ct) => Use<SaveRequest>().ExecuteAsync(p.Path, p.Request, ct),
                 changed: (p, saved) => [p.Path, saved.Path],
-                destructive: true)
+                hints: ToolHints.Destructive)
             .Add<MoveRequestArguments, MovedRequestDto>(
                 "move_request", "Move request",
                 "Moves a request file into another folder of requests/. Returns its new path.",
@@ -115,7 +115,7 @@ internal static class McpTools
                 "Deletes a request file. Ask the user before deleting anything.",
                 (p, _) => Task.FromResult(Use<DeleteRequest>().Execute(p.Path)),
                 changed: (p, _) => [p.Path],
-                destructive: true)
+                hints: ToolHints.Destructive)
             .Add<CreateFolderArguments, FolderDto>(
                 "create_folder", "Create folder",
                 "Creates a folder inside requests/ (a collection of requests) or plans/ (a folder of run plans), or a folder in either. Returns its path.",
@@ -127,14 +127,14 @@ internal static class McpTools
                 + "Closer levels win: a sub-folder's header, auth or variable over its parent's, a request's own header or auth over all of them. Auth type inherit passes on the parent's. "
                 + "Folder variables are defaults: the selected environment's variables win over them.",
                 (p, ct) => Use<LoadFolderSettings>().ExecuteAsync(p.Path, ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<SaveFolderSettingsArguments, FolderSettingsDto>(
                 "save_folder_settings", "Save folder settings",
                 "Replaces the headers ([{ key, value, enabled }]), auth ({ type: inherit|none|basic|bearer|apiKey|oauth2, ... }) and variables ([{ key, value, enabled }]) a folder of requests/ "
                 + "(or requests itself) sets for everything in it. Read them first with get_folder_settings and send them back whole, changed.",
                 (p, ct) => Use<SaveFolderSettings>().ExecuteAsync(p.Path, p.Settings, ct),
                 changed: (p, _) => [$"{p.Path.TrimEnd('/')}/{WorkspaceLayout.FolderDefaultsFile}"],
-                destructive: true)
+                hints: ToolHints.Destructive)
             .Add<SendArguments, ResponseDto>(
                 "send_request", "Send request",
                 "Sends an HTTP request with the selected environment and returns the response (status, headers, timings and body; "
@@ -143,18 +143,18 @@ internal static class McpTools
                 (p, ct) => Send(p, ct),
                 changed: (p, _) => p.Path is { } path ? [path] : [],
                 present: ForAssistant,
-                openWorld: true)
+                hints: ToolHints.OpenWorld)
             .Add<NoArguments, EnvironmentListDto>(
                 "list_environments", "List environments",
                 "Lists the workspace's environments and which one is selected (requests are sent with its variables).",
                 (_, ct) => Use<ListEnvironments>().ExecuteAsync(ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<EnvironmentArguments, EnvironmentDto>(
                 "read_environment", "Read environment",
                 "Reads an environment's variables. The values of secret variables are hidden.",
                 (p, ct) => Use<LoadEnvironment>().ExecuteAsync(p.Id, ct),
                 present: HideSecrets,
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<CreateEnvironmentArguments, SavedEnvironmentDto>(
                 "create_environment", "Create environment",
                 "Creates an environment: { name, variables: [{ name, value, secret }], cookieJar, color? }. color marks it in the app: red, orange, yellow, green, teal, blue, purple, pink or gray. Secret values are kept on this computer only, "
@@ -172,30 +172,38 @@ internal static class McpTools
                 "Lists the responses kept in a saved request's history, newest first: when it was sent, method, URL, status, time and size. "
                 + "Responses are kept when a saved request is sent (if the user keeps history), with cookie and secret values hidden.",
                 (p, ct) => Use<ListResponseHistory>().ExecuteAsync(p.Path, ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<HistoryEntryArguments, HistoryEntryDetailsDto>(
                 "get_history_entry", "Get response from history",
                 "Reads one response of a saved request's history (its id from list_history): status, headers, timings and body; "
                 + $"bodies longer than {MaxBodyChars} characters are cut off and binary bodies are left out.",
                 (p, ct) => Use<GetResponseHistoryEntry>().ExecuteAsync(p.Path, p.Id, ct),
                 present: entry => entry with { Response = ForAssistant(entry.Response) },
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<OpenArguments, WorkspaceItemDto>(
                 "open_in_app", "Open in Dynpost",
                 "Opens a request, run plan or environment file in a tab of the app, or shows its tab if it is open already, so the user sees it. "
                 + "Use it to show the user what you created or changed.",
-                (p, _) => Task.FromResult(Use<FindWorkspaceItem>().Execute(p.Path)),
-                then: (_, item) => events.OpenRequestedAsync(item))
+                async (p, _) =>
+                {
+                    var result = Use<FindWorkspaceItem>().Execute(p.Path);
+                    if (result.IsSuccess)
+                    {
+                        await events.OpenRequestedAsync(result.Value);
+                    }
+
+                    return result;
+                })
             .Add<NoArguments, IReadOnlyList<RunPlanFileDto>>(
                 "list_run_plans", "List run plans",
                 "Lists the workspace's load run plans (*.run.yaml files in plans/) with their names, and why any can't be read.",
                 (_, ct) => Use<ListRunPlans>().ExecuteAsync(ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<PlanPathArguments, RunPlanDocumentDto>(
                 "read_run_plan", "Read run plan",
                 "Reads a run plan's YAML, and why it can't be run yet, if it can't. " + RunPlanShape,
                 (p, ct) => Use<OpenRunPlan>().ExecuteAsync(p.Path, ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<CreateRunPlanArguments, RunPlanDocumentDto>(
                 "create_run_plan", "Create run plan",
                 "Saves a new run plan in a folder of plans/ (plans itself for the top level); the file is named after the plan and never replaces another one. "
@@ -209,7 +217,7 @@ internal static class McpTools
                 + RunPlanShape,
                 (p, ct) => Use<SaveRunPlan>().ExecuteAsync(p.Path, p.Yaml, ct),
                 changed: (p, saved) => [p.Path, saved.Path],
-                destructive: true)
+                hints: ToolHints.Destructive)
             .Add<MoveRunPlanArguments, MovedRunPlanDto>(
                 "move_run_plan", "Move run plan",
                 "Moves a run plan into another folder of plans/; its earlier runs follow it. Returns its new path.",
@@ -220,15 +228,23 @@ internal static class McpTools
                 "Deletes a run plan and its saved runs. Ask the user before deleting anything.",
                 async (p, ct) => await Use<DeleteRunPlan>().ExecuteAsync(p.Path, ct),
                 changed: (p, _) => [p.Path],
-                destructive: true)
+                hints: ToolHints.Destructive)
             .Add<StartRunArguments, StartedRunDto>(
                 "start_run", "Start load run",
                 "Starts a load run of a saved plan with the selected environment and returns its id at once; the run goes on in the background "
                 + "and the user sees it in the app. Follow it with get_run. A load run sends many requests: only run plans against servers the user "
                 + $"means to load test, and ask them before a large run (more than {Domain.Runs.RunPlan.WarnThreads} threads needs confirmLarge).",
-                (p, ct) => Use<StartRun>().ExecuteAsync(p.Path, p.ConfirmLarge, ct),
-                then: (p, started) => events.RunStartedAsync(p.Path, started.RunId),
-                openWorld: true)
+                async (p, ct) =>
+                {
+                    var result = await Use<StartRun>().ExecuteAsync(p.Path, p.ConfirmLarge, ct);
+                    if (result.IsSuccess)
+                    {
+                        await events.RunStartedAsync(p.Path, result.Value.RunId);
+                    }
+
+                    return result;
+                },
+                hints: ToolHints.OpenWorld)
             .Add<GetRunArguments, RunResultDto>(
                 "get_run", "Get load run",
                 "Reports a run, live or finished: its state (running, completed, cancelled or failed), overall and per-request statistics "
@@ -237,7 +253,7 @@ internal static class McpTools
                 + $"Only the last {MaxTimelinePoints} seconds of the per-second timeline are shown.",
                 (p, ct) => Use<WaitForRun>().ExecuteAsync(p.RunId, TimeSpan.FromSeconds(Math.Max(0, p.WaitSeconds)), ct),
                 present: ForAssistant,
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<RunIdArguments, Unit>(
                 "cancel_run", "Cancel load run",
                 "Stops a running load run; the results so far are kept.",
@@ -246,48 +262,48 @@ internal static class McpTools
                 "list_runs", "List load runs",
                 "Lists the finished runs of a plan, newest first, with their headline numbers.",
                 (p, ct) => Use<ListRuns>().ExecuteAsync(p.Path, ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<RunSamplesArguments, RunSamplesPageDto>(
                 "get_run_samples", "Get load run requests",
                 $"Reads a page of a run's request log (the first {ActiveRun.MaxLoggedSamples} requests it sent, in the order they finished): "
                 + $"time into the run, virtual user, iteration, URL, status, latency, error and the start of the response. At most {MaxSamplesPage} per page.",
                 (p, ct) => Use<GetRunSamples>().ExecuteAsync(p.RunId, Math.Max(0, p.Offset), Math.Clamp(p.Limit, 1, MaxSamplesPage), p.FailedOnly, ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<CompareRunsArguments, RunComparisonDto>(
                 "compare_runs", "Compare load runs",
                 "Compares a finished run with a baseline run (usually an earlier run of the same plan): for the whole run, each request and "
                 + "each environment, the baseline and compared values of the sample count, error rate (%), latency average, median, p90, p95, "
                 + "p99 and max (ms) and throughput (requests per second), with the change and a verdict (better, worse, or same within noise).",
                 (p, ct) => Use<CompareRuns>().ExecuteAsync(p.BaselineRunId, p.RunId, ct),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<RunIdsArguments, Unit>(
                 "delete_runs", "Delete load runs",
                 "Deletes saved runs (their results, request logs and saved responses); the plans stay. Ask the user before deleting anything.",
                 async (p, ct) => await Use<DeleteRun>().ExecuteAsync(p.RunIds, ct),
                 changed: (_, _) => [],
-                destructive: true)
+                hints: ToolHints.Destructive)
             .Add<NoArguments, GitStatusDto>(
                 "git_status", "Git status",
                 "Shows the workspace's git branch and changed files. Dynpost leaves committing, pulling and pushing to the user.",
                 async (_, ct) => (await Use<GetGitStatus>().ExecuteAsync(ct)).Map(GitStatusDto.From),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<PathArguments, GitFileDiffDto>(
                 "git_diff", "Git diff",
                 "Shows how a changed file of the workspace (see git_status) differs from the last commit: its text before (original) and now (modified). "
                 + $"Each side is cut off after {MaxBodyChars} characters.",
                 (p, ct) => Use<GetFileDiff>().ExecuteAsync(p.Path, ct),
                 present: ForAssistant,
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<GitLogArguments, GitHistoryDto>(
                 "git_log", "Git log",
                 "Lists the commits of the current branch, newest first: id, author, date and subject.",
                 async (p, ct) => (await Use<GetGitHistory>().ExecuteAsync(new GetGitHistoryRequest(Math.Max(0, p.Skip), Math.Clamp(p.Limit, 1, MaxCommitsPage)), ct)).Map(GitHistoryDto.From),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Add<CommitArguments, GitCommitDetailsDto>(
                 "git_show", "Git show commit",
                 "Shows one commit (its id from git_log): its whole message and the files it changed.",
                 async (p, ct) => (await Use<GetCommit>().ExecuteAsync(p.CommitId, ct)).Map(GitCommitDetailsDto.From),
-                readOnly: true)
+                hints: ToolHints.ReadOnly)
             .Build();
 
         Task<Result<ResponseDto>> Send(SendArguments p, CancellationToken ct)
@@ -408,13 +424,21 @@ internal static class McpTools
         return ReferenceEquals(inlined, child) ? null : inlined;
     }
 
+    [Flags]
+    private enum ToolHints
+    {
+        None = 0,
+        ReadOnly = 1,
+        Destructive = 2,
+        OpenWorld = 4,
+    }
+
     private sealed class Builder(HostEvents events)
     {
         private readonly List<McpTool> _tools = [];
 
         /// <param name="changed">For tools that change the workspace: the paths that changed, which the UI re-reads.</param>
         /// <param name="present">Turns the result into what the AI assistant is shown.</param>
-        /// <param name="then">Runs after the use case succeeds, to tell the UI about it.</param>
         public Builder Add<TArguments, TResult>(
             string name,
             string title,
@@ -422,11 +446,11 @@ internal static class McpTools
             Func<TArguments, CancellationToken, Task<Result<TResult>>> handler,
             Func<TArguments, TResult, IReadOnlyList<string>>? changed = null,
             Func<TResult, TResult>? present = null,
-            Func<TArguments, TResult, Task>? then = null,
-            bool readOnly = false,
-            bool destructive = false,
-            bool openWorld = false)
+            ToolHints hints = ToolHints.None)
         {
+            var readOnly = hints.HasFlag(ToolHints.ReadOnly);
+            var destructive = hints.HasFlag(ToolHints.Destructive);
+            var openWorld = hints.HasFlag(ToolHints.OpenWorld);
             _tools.Add(new McpTool(name, title, description, SchemaOf<TArguments>(), readOnly, destructive, openWorld, async (arguments, cancellationToken) =>
             {
                 TArguments? typed;
@@ -453,11 +477,6 @@ internal static class McpTools
                 if (changed is not null)
                 {
                     await events.WorkspaceChangedAsync(changed(typed, result.Value).Distinct(StringComparer.Ordinal).ToList());
-                }
-
-                if (then is not null)
-                {
-                    await then(typed, result.Value);
                 }
 
                 var value = present is null ? result.Value : present(result.Value);

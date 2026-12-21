@@ -127,12 +127,13 @@ public sealed record CronExpression
                 return false;
             }
 
-            if (!TryRange(range, stepText is not null, min, max, names, out var from, out var to, out problem))
+            var fieldBounds = new FieldBounds(min, max, names);
+            if (!TryRange(range, stepText is not null, fieldBounds, out var bounds, out problem))
             {
                 return false;
             }
 
-            for (var value = from; value <= to; value += step)
+            for (var value = bounds.From; value <= bounds.To; value += step)
             {
                 values[value] = true;
             }
@@ -142,48 +143,51 @@ public sealed record CronExpression
     }
 
     /// <summary>The values an item's range covers: <c>*</c>, <c>a-b</c> or one value (to the end when it has a step).</summary>
-    private static bool TryRange(string range, bool stepped, int min, int max, string[]? names, out int from, out int to, out string? problem)
+    private static bool TryRange(string range, bool stepped, FieldBounds field, out (int From, int To) bounds, out string? problem)
     {
         problem = null;
         if (range == "*")
         {
-            (from, to) = (min, max);
+            bounds = (field.Min, field.Max);
             return true;
         }
 
         if (range.Split('-') is [var a, var b])
         {
-            to = 0;
-            if (!TryValue(a, min, max, names, out from) || !TryValue(b, min, max, names, out to) || to < from)
+            if (!TryValue(a, field, out var from) || !TryValue(b, field, out var to) || to < from)
             {
-                problem = $"has a range outside {min}-{max}";
+                bounds = default;
+                problem = $"has a range outside {field.Min}-{field.Max}";
                 return false;
             }
 
+            bounds = (from, to);
             return true;
         }
 
-        if (TryValue(range, min, max, names, out from))
+        if (TryValue(range, field, out var single))
         {
             // "5/15" runs from 5 to the end, every 15.
-            to = stepped ? max : from;
+            bounds = (single, stepped ? field.Max : single);
             return true;
         }
 
-        to = 0;
-        problem = $"isn't a value between {min} and {max}";
+        bounds = default;
+        problem = $"isn't a value between {field.Min} and {field.Max}";
         return false;
     }
 
-    private static bool TryValue(string text, int min, int max, string[]? names, out int value)
+    private static bool TryValue(string text, FieldBounds field, out int value)
     {
-        var index = names is null ? -1 : Array.IndexOf(names, text);
+        var index = field.Names is null ? -1 : Array.IndexOf(field.Names, text);
         if (index >= 0)
         {
-            value = names == MonthNames ? index + 1 : index;
+            value = field.Names == MonthNames ? index + 1 : index;
             return true;
         }
 
-        return int.TryParse(text, out value) && value >= min && value <= max;
+        return int.TryParse(text, out value) && value >= field.Min && value <= field.Max;
     }
+
+    private readonly record struct FieldBounds(int Min, int Max, string[]? Names);
 }

@@ -81,13 +81,11 @@ public static class OAuth2Flow
         }
 
         Uri? redirectUri = null;
-        if (redirect.Length > 0 && check)
+        if (redirect.Length > 0 && check
+            && (!Uri.TryCreate(redirect, UriKind.Absolute, out redirectUri) || redirectUri.Scheme != Uri.UriSchemeHttp || !IsLoopback(redirectUri)))
         {
-            if (!Uri.TryCreate(redirect, UriKind.Absolute, out redirectUri) || redirectUri.Scheme != Uri.UriSchemeHttp || !IsLoopback(redirectUri))
-            {
-                errors.Add($"The redirect URL '{redirect}' must be an http URL on this computer, such as http://127.0.0.1:8765/callback.");
-                redirectUri = null;
-            }
+            errors.Add($"The redirect URL '{redirect}' must be an http URL on this computer, such as http://127.0.0.1:8765/callback.");
+            redirectUri = null;
         }
 
         if (errors.Count > 0 || token is null || (auth.Grant == OAuth2Grant.AuthorizationCode && authorize is null))

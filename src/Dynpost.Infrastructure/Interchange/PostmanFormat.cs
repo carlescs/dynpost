@@ -78,15 +78,12 @@ internal static partial class PostmanFormat
                 var auth = ImportAuth(item.Obj("auth"), itemName, warnings) ?? inherited;
                 folders.Add(ImportFolder(itemName, children.Where(c => c is not null)!, auth, warnings));
             }
-            else if (item.Get("request") is { } request)
+            else if (item.Get("request") is { } request && ImportRequest(itemName, request, inherited, warnings) is { } imported)
             {
-                if (ImportRequest(itemName, request, inherited, warnings) is { } imported)
-                {
-                    // Postman keeps a request's description on its request, older exports on the item.
-                    var description = Description(request.Get("description")) ?? Description(item.Get("description"));
-                    var withSettings = imported with { Settings = ImportSettings(item.Obj("protocolProfileBehavior")) };
-                    requests.Add(description is null ? withSettings : withSettings with { Description = description });
-                }
+                // Postman keeps a request's description on its request, older exports on the item.
+                var description = Description(request.Get("description")) ?? Description(item.Get("description"));
+                var withSettings = imported with { Settings = ImportSettings(item.Obj("protocolProfileBehavior")) };
+                requests.Add(description is null ? withSettings : withSettings with { Description = description });
             }
         }
 
