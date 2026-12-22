@@ -4,6 +4,20 @@
   @if (pageCount(); as count) {
     <span>{{ count }} {{ count === 1 ? 'page' : 'pages' }}</span>
   }
+  @if (signatures().length; as count) {
+    <button
+      type="button"
+      class="ml-2 rounded px-1.5 py-0.5 hover:bg-slate-200"
+      data-pdf-signatures
+      title="Digital signatures (not verified)"
+      [class.bg-slate-200]="signaturesOpen()"
+      [attr.aria-expanded]="signaturesOpen()"
+      (click)="signaturesOpen.set(!signaturesOpen())"
+    >
+      <fa-icon [icon]="faFileSignature" />
+      {{ count }} {{ count === 1 ? 'signature' : 'signatures' }}
+    </button>
+  }
   <div class="ml-auto flex items-center gap-1">
     <button
       type="button"
@@ -77,6 +91,9 @@
   </div>
 </div>
 
+@if (signaturesOpen()) {
+  <app-pdf-signatures class="max-h-1/2 shrink-0" [signatures]="signatures()" />
+}
 @if (error(); as message) {
   <div
     class="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-rose-700"

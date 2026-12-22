@@ -66,4 +66,34 @@ describe('PdfViewer', () => {
     expect(wheel({ deltaY: -100 }).defaultPrevented).toBe(false);
     expect(wheel({ deltaY: -100, ctrlKey: true }).defaultPrevented).toBe(true);
   });
+
+  it('lists the signatures from the toolbar only when the PDF is signed', async () => {
+    const fixture = await create();
+    const host = fixture.nativeElement as HTMLElement;
+    const button = () => host.querySelector<HTMLButtonElement>('[data-pdf-signatures]');
+    expect(button()).toBeNull();
+
+    fixture.componentInstance['signatures'].set([
+      {
+        id: 'a',
+        fieldName: 'Signature1',
+        signerName: 'Ada Lovelace',
+        reason: null,
+        location: null,
+        contactInfo: null,
+        signedAt: null,
+        format: null,
+        coversWholeDocument: true,
+        laterUpdates: 0,
+      },
+    ]);
+    fixture.detectChanges();
+    expect(button()!.textContent).toContain('1 signature');
+    expect(host.querySelector('app-pdf-signatures')).toBeNull();
+
+    button()!.click();
+    fixture.detectChanges();
+    expect(button()!.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('app-pdf-signatures')!.textContent).toContain('Ada Lovelace');
+  });
 });

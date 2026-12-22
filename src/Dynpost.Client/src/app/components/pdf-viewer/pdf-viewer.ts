@@ -17,6 +17,7 @@ import {
   faCircleExclamation,
   faDownLeftAndUpRightToCenter,
   faExpand,
+  faFileSignature,
   faLeftRight,
   faMagnifyingGlassMinus,
   faMagnifyingGlassPlus,
@@ -24,7 +25,9 @@ import {
   faUpRightAndDownLeftFromCenter,
 } from '@fortawesome/free-solid-svg-icons';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
+import { PdfSignatures } from '../pdf-signatures/pdf-signatures';
 import { loadPdfJs, pdfAssetUrls, type PdfJs } from './pdf-loader';
+import { readSignatures, type PdfSignature } from './pdf-signature';
 
 /** Zoom steps, as a fraction of the page's natural size (72 dpi = 96 CSS px at 100%). */
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -50,11 +53,12 @@ interface PageSlot {
  * Renders a PDF with pdf.js: one canvas per page, drawn when it scrolls into view, with a text
  * layer on top so text can be selected and copied. Shows pages at 100% by default. It can be
  * maximized to fill the whole window (Escape restores it). Ctrl+wheel (or a trackpad pinch) over
- * it zooms the PDF rather than the whole window.
+ * it zooms the PDF rather than the whole window. A signed PDF gets a toolbar button that lists its
+ * signatures.
  */
 @Component({
   selector: 'app-pdf-viewer',
-  imports: [FaIconComponent],
+  imports: [FaIconComponent, PdfSignatures],
   // The pages are created imperatively, so their styles can't be encapsulated.
   encapsulation: ViewEncapsulation.None,
   host: {
@@ -76,6 +80,9 @@ export class PdfViewer {
   protected readonly document = signal<PDFDocumentProxy | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly pageCount = computed(() => this.document()?.numPages ?? 0);
+  /** The document's digital signatures, as the file describes them (they aren't verified). */
+  protected readonly signatures = signal<PdfSignature[]>([]);
+  protected readonly signaturesOpen = signal(false);
   /** The scale the pages are drawn at, resolved from `zoom`. */
   protected readonly scale = signal(1);
   protected readonly percent = computed(() => `${Math.round(this.scale() * 100)}%`);
@@ -85,6 +92,7 @@ export class PdfViewer {
   protected readonly faMagnifyingGlassPlus = faMagnifyingGlassPlus;
   protected readonly faLeftRight = faLeftRight;
   protected readonly faExpand = faExpand;
+  protected readonly faFileSignature = faFileSignature;
   protected readonly faSpinner = faSpinner;
   protected readonly faMaximize = faUpRightAndDownLeftFromCenter;
   protected readonly faRestore = faDownLeftAndUpRightToCenter;
@@ -146,6 +154,25 @@ export class PdfViewer {
           if (!cancelled) this.error.set(describeError(this.pdfjs, e));
         }
       })();
+    });
+
+    // Looks for signatures once the document is open; the pages don't wait for them.
+    effect((onCleanup) => {
+      const document = this.document();
+      const pdfjs = this.pdfjs;
+      this.signatures.set([]);
+      this.signaturesOpen.set(false);
+      if (!document || !pdfjs) return;
+      let cancelled = false;
+      onCleanup(() => (cancelled = true));
+      readSignatures(pdfjs, document).then(
+        (signatures) => {
+          if (!cancelled) this.signatures.set(signatures);
+        },
+        (e: unknown) => {
+          if (!cancelled) console.warn("Could not read the PDF's signatures", e);
+        },
+      );
     });
 
     // Lays the pages out again when the document, the zoom or fit dimensions change.

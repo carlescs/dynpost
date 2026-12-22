@@ -49,7 +49,9 @@ runners, mock servers, cloud accounts. See `README.md` for the planned workspace
   `legacy` build, which polyfills APIs older system webviews lack) in
   `components/pdf-viewer/pdf-viewer.ts`; like Monaco it is lazy-loaded
   (`components/pdf-viewer/pdf-loader.ts`) with its worker bundled from a local entry point, and
-  `angular.json` copies its data files (cmaps, fonts, ICC profiles, wasm) to `pdfjs/`.
+  `angular.json` copies its data files (cmaps, fonts, ICC profiles, wasm) to `pdfjs/`. A PDF's digital signatures
+  are read by pdf.js (`components/pdf-viewer/pdf-signature.ts`) and listed by
+  `components/pdf-signatures`, without verifying them.
 - Client code layout (`src/Dynpost.Client/src/app`), following the Angular style
   guide (kebab-case file named after its class, no `.component`/`.service`
   suffixes, one folder per component). A component's template and styles are
