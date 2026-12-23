@@ -77,7 +77,7 @@
         class="flex min-w-0 flex-1 items-center gap-3 px-3 py-1.5 text-left text-xs hover:bg-slate-50"
         [attr.aria-current]="selected() === row.run.runId ? 'true' : null"
         data-select
-        (click)="select.emit(row.run.runId)"
+        (click)="runSelected.emit(row.run.runId)"
       >
         <fa-icon
           class="text-sm"

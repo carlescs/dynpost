@@ -130,8 +130,8 @@ describe('RunResults', () => {
 
   it('shows the statistics per request by default', () => {
     const element = create(withEnvironments());
-    expect(element.querySelector('[data-stats]')?.getAttribute('data-stats')).toBe('request');
-    expect(element.querySelectorAll('[data-request]').length).toBe(2);
+    expect(element.querySelector<HTMLElement>('[data-stats]')?.dataset['stats']).toBe('request');
+    expect(element.querySelectorAll('[data-request]')).toHaveLength(2);
     expect(element.querySelector('[data-environment-stats]')).toBeNull();
   });
 
@@ -175,7 +175,7 @@ describe('RunResults', () => {
     pick(element, 'environment');
     fixture.componentRef.setInput('run', run());
     fixture.detectChanges();
-    expect(element.querySelectorAll('[data-request]').length).toBe(2);
+    expect(element.querySelectorAll('[data-request]')).toHaveLength(2);
     expect(options(element)[1]).toEqual({ label: 'Per request', checked: 'true' });
   });
 
@@ -208,7 +208,7 @@ describe('RunResults', () => {
     fixture.componentInstance.showRequests.subscribe(() => asked++);
     fixture.detectChanges();
     const links = (fixture.nativeElement as HTMLElement).querySelectorAll('[data-show-requests]');
-    expect(links.length).toBe(2);
+    expect(links).toHaveLength(2);
     (links[0] as HTMLElement).click();
     (links[1] as HTMLElement).click();
     expect(asked).toBe(2);

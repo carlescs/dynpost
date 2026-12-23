@@ -24,7 +24,6 @@ import {
 import {
   BODY_LABELS,
   BODY_TYPES,
-  BodyType,
   HTTP_METHODS,
   KeyValue,
   METHOD_COLORS,
@@ -46,14 +45,13 @@ import { AuthEditor } from '../auth-editor/auth-editor';
 import { InheritedHeaders } from '../inherited-headers/inherited-headers';
 import { SettingsEditor, settingsCount } from '../settings-editor/settings-editor';
 import { FolderSettingsStore } from '../../../../services/folder-settings-store';
-import { InheritedSettingsDto } from '../../../../models/messages';
+import { CurlShell, InheritedSettingsDto } from '../../../../models/messages';
 import { withFolderVariables } from '../../../../models/variables';
 import { FormFieldsEditor } from '../form-fields-editor/form-fields-editor';
 import { fieldsOf, isAbsolutePath } from '../../../../models/form-fields';
 import { Bridge } from '../../../../services/bridge';
 import { InterchangeStore } from '../../../../services/interchange-store';
 import { Dialogs } from '../../../../services/dialogs';
-import { CurlShell } from '../../../../models/messages';
 import { toRequestDto } from '../../../../models/request-mapping';
 import { RequestFileData, RequestFileDialog } from '../request-file-dialog/request-file-dialog';
 

@@ -143,7 +143,8 @@ export class PdfViewer {
 
       void (async () => {
         try {
-          const pdfjs = (this.pdfjs ??= await loadPdfJs());
+          this.pdfjs ??= await loadPdfJs();
+          const pdfjs = this.pdfjs;
           if (cancelled) return;
           // pdf.js takes ownership of the buffer it is given, so it gets a copy.
           const task = pdfjs.getDocument({ data: data.slice(), ...pdfAssetUrls() });
@@ -219,12 +220,9 @@ export class PdfViewer {
       return;
     }
     event.preventDefault();
-    const unit =
-      event.deltaMode === WheelEvent.DOM_DELTA_LINE
-        ? 40
-        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-          ? 800
-          : 1;
+    let unit = 1;
+    if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) unit = 40;
+    else if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) unit = 800;
     // Trackpads send many small deltas: they add up to a step rather than each making one.
     this.wheelDelta += event.deltaY * unit;
     if (Math.abs(this.wheelDelta) < WHEEL_STEP) return;
@@ -240,12 +238,12 @@ export class PdfViewer {
     // Fit modes use the largest page so that every page stays within the scroller.
     const widest = Math.max(...viewports.map((viewport) => viewport.width));
     const tallest = Math.max(...viewports.map((viewport) => viewport.height));
-    const scale =
-      zoom === 'width'
-        ? Math.max(0.1, (width - 2 * GUTTER) / widest)
-        : zoom === 'page'
-          ? Math.max(0.1, Math.min((width - 2 * GUTTER) / widest, (height - 2 * GUTTER) / tallest))
-          : zoom;
+    const fitWidth = (width - 2 * GUTTER) / widest;
+    const fitHeight = (height - 2 * GUTTER) / tallest;
+    let scale: number;
+    if (zoom === 'width') scale = Math.max(0.1, fitWidth);
+    else if (zoom === 'page') scale = Math.max(0.1, Math.min(fitWidth, fitHeight));
+    else scale = zoom;
     this.scale.set(scale);
 
     this.observer = new IntersectionObserver(

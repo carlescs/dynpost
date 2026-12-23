@@ -75,7 +75,7 @@ describe('EnvironmentsView', () => {
   it('shows each environment’s color next to its name', () => {
     const fixture = render();
     const dots = fixture.nativeElement.querySelectorAll('[data-environment-color]');
-    expect(dots.length).toBe(1);
+    expect(dots).toHaveLength(1);
     expect(dots[0].classList).toContain('bg-green-500');
     expect(button(fixture, 'Use Dev').contains(dots[0])).toBe(true);
   });

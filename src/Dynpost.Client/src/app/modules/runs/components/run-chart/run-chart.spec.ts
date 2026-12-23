@@ -26,7 +26,7 @@ describe('RunChart', () => {
   it('stacks failed requests on top of the succeeded ones', () => {
     const { element } = create();
     const failed = element.querySelectorAll('rect[data-bar="failed"]');
-    expect(failed.length).toBe(1);
+    expect(failed).toHaveLength(1);
     // 50 samples fill the 0-50 axis; the 10 failed ones are its top fifth.
     expect(Number(failed[0].getAttribute('y'))).toBeCloseTo(0);
     expect(Number(failed[0].getAttribute('height'))).toBeCloseTo(20);

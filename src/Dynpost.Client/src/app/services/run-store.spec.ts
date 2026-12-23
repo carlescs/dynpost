@@ -61,7 +61,7 @@ describe('RunStore', () => {
     workspace = TestBed.inject(WorkspaceStore);
     workspace.workspace.set({ name: 'api', root: '/r' } as never);
     TestBed.tick();
-    await vi.waitFor(() => expect(store.plans().length).toBe(1));
+    await vi.waitFor(() => expect(store.plans()).toHaveLength(1));
   });
 
   const key = () => store.draft()!.key;
@@ -207,7 +207,8 @@ describe('RunStore', () => {
   });
 
   it('closes a tab, asking first when it has unsaved changes', async () => {
-    const confirm = (dialogs.confirm = vi.fn().mockResolvedValue(false));
+    const confirm = vi.fn().mockResolvedValue(false);
+    dialogs.confirm = confirm;
     await store.open('a.run.yaml');
     store.edit(key(), 'name: B\n');
 
@@ -236,7 +237,8 @@ describe('RunStore', () => {
   });
 
   it('deletes a plan after confirming and closes its tab', async () => {
-    const confirm = (dialogs.confirm = vi.fn().mockResolvedValue(true));
+    const confirm = vi.fn().mockResolvedValue(true);
+    dialogs.confirm = confirm;
     await store.open('a.run.yaml');
     handlers['runPlan.list'] = () => [];
 
@@ -250,7 +252,8 @@ describe('RunStore', () => {
   });
 
   it('keeps the plan when the deletion is not confirmed', async () => {
-    const confirm = (dialogs.confirm = vi.fn().mockResolvedValue(false));
+    const confirm = vi.fn().mockResolvedValue(false);
+    dialogs.confirm = confirm;
 
     await store.delete('a.run.yaml');
 
@@ -258,7 +261,8 @@ describe('RunStore', () => {
   });
 
   it('does not delete the open plan while it is running', async () => {
-    const confirm = (dialogs.confirm = vi.fn().mockResolvedValue(true));
+    const confirm = vi.fn().mockResolvedValue(true);
+    dialogs.confirm = confirm;
     await store.open('a.run.yaml');
     store.drafts.update((drafts) =>
       drafts.map((d) => ({ ...d, run: result({ state: 'running' }) })),

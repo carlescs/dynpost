@@ -39,7 +39,8 @@ export class RunHistory {
   readonly runs = input.required<RunSummaryDto[]>();
   /** The run shown in the dashboard. */
   readonly selected = input<string | null>(null);
-  readonly select = output<string>();
+  /** Asks to show a run in the dashboard, by id. */
+  readonly runSelected = output<string>();
   /** Asks to delete one or more runs, by id. */
   readonly remove = output<string[]>();
   /** Asks to delete every run of the plan. */

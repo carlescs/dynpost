@@ -50,7 +50,7 @@ export class CodeEditor {
   /** Emits the text as the user edits it. */
   readonly valueChange = output<string>();
   /** Emits on Ctrl+Enter (Cmd+Enter on macOS), which Monaco would otherwise consume. */
-  readonly submit = output<void>();
+  readonly submitted = output<void>();
   /** Emits why the text couldn't be prettified (Shift+Alt+F or the context menu). */
   readonly prettifyFailed = output<string>();
 
@@ -164,7 +164,7 @@ export class CodeEditor {
       this.updateVariableDecorations();
       if (!this.applyingInput) this.valueChange.emit(model.getValue());
     });
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => this.submit.emit());
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => this.submitted.emit());
     this.canCopyJsonPathKey = editor.createContextKey(
       'dynpost.canCopyJsonPath',
       this.canCopyJsonPath(),

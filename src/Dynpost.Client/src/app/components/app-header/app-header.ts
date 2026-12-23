@@ -89,13 +89,12 @@ export class AppHeader {
   protected readonly faXmark = faXmark;
   protected readonly faRotate = faRotate;
   /** The note under "Check for updates": why it is disabled, or what the last check found. */
-  protected readonly updateNote = computed(() =>
-    this.updates.supported() === false
-      ? { ok: true, message: 'Only installed copies can update themselves' }
-      : this.updates.checking()
-        ? null
-        : this.updates.lastCheck(),
-  );
+  protected readonly updateNote = computed(() => {
+    if (this.updates.supported() === false) {
+      return { ok: true, message: 'Only installed copies can update themselves' };
+    }
+    return this.updates.checking() ? null : this.updates.lastCheck();
+  });
   protected readonly faWindowMinimize = faWindowMinimize;
   protected readonly faWindowMaximize = faWindowMaximize;
   protected readonly faWindowRestore = faWindowRestore;

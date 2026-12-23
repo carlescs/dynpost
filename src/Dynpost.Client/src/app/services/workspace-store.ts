@@ -229,58 +229,53 @@ export class WorkspaceStore {
   async reloadFromDisk(paths?: string[]): Promise<void> {
     this.reloaded.set({ paths });
     const targets = this.documents().filter((d) => d.path && touches(paths, d.path));
-    for (const doc of targets) {
-      let dto: RequestDto;
-      try {
-        dto = await this.bridge.send('request.load', { path: doc.path! });
-      } catch (error) {
-        // Keep unreadable files open, but reconcile removed files.
-        if (!(error instanceof BridgeError) || error.code !== 'not_found') continue;
-        const current = this.documents().find((d) => d.key === doc.key);
-        if (!current || current.path !== doc.path) continue;
-        this.onDisk.forget(current.key);
-        if (current.dirty) {
-          this.documents.update((docs) =>
-            docs.map((d) =>
-              d.key === current.key
-                ? { ...d, id: `untitled-${++this.untitledCount}`, path: null }
-                : d,
-            ),
-          );
-        } else {
-          this.discard(current);
-        }
-        continue;
-      }
-
-      const content = fromRequestDto(dto);
-      const current = this.documents().find((d) => d.key === doc.key);
-      if (!current || current.path !== doc.path || !this.onDisk.differs(doc.key, content)) continue;
-      if (current.dirty) {
-        const reload = await this.onDisk.ask(doc.key, () => {
-          this.activateTab(doc.key);
-          return this.dialogs.confirm(
-            changedOnDisk(`The request "${current.name}"`),
-            CHANGED_ON_DISK,
-          );
-        });
-        if (reload === null) continue;
-        if (!reload) {
-          // Keep theirs, and don't ask again until the file changes once more.
-          this.onDisk.remember(doc.key, content);
-          continue;
-        }
-      }
-
-      this.onDisk.remember(doc.key, content);
-      this.documents.update((docs) =>
-        docs.map((d) =>
-          d.key === doc.key && d.path === doc.path
-            ? { ...d, ...content, dirty: false, revision: d.revision + 1 }
-            : d,
-        ),
-      );
+    for (const { key, path } of targets) {
+      const dto = await this.readRequest(path!);
+      const current = this.documents().find((d) => d.key === key);
+      if (current?.path !== path || dto === 'unreadable') continue;
+      if (dto === 'removed') this.detach(current!);
+      else await this.applyFromDisk(current!, fromRequestDto(dto));
     }
+  }
+
+  private async readRequest(path: string): Promise<RequestDto | 'removed' | 'unreadable'> {
+    try {
+      return await this.bridge.send('request.load', { path });
+    } catch (error) {
+      // Unreadable files stay open, but removed ones are reconciled.
+      return error instanceof BridgeError && error.code === 'not_found' ? 'removed' : 'unreadable';
+    }
+  }
+
+  /** The file of an open document is gone: closes it, or keeps its unsaved edits as a new request. */
+  private detach(doc: RequestDocument): void {
+    this.onDisk.forget(doc.key);
+    if (!doc.dirty) {
+      this.discard(doc);
+      return;
+    }
+    this.untitledCount++;
+    const id = `untitled-${this.untitledCount}`;
+    this.documents.update((docs) =>
+      docs.map((d) => (d.key === doc.key ? { ...d, id, path: null } : d)),
+    );
+  }
+
+  private async applyFromDisk(doc: RequestDocument, content: RequestContent): Promise<void> {
+    const { key, path } = doc;
+    if (!this.onDisk.differs(key, content)) return;
+    const accepted = await this.onDisk.accept(key, content, doc.dirty, () => {
+      this.activateTab(key);
+      return this.dialogs.confirm(changedOnDisk(`The request "${doc.name}"`), CHANGED_ON_DISK);
+    });
+    if (!accepted) return;
+    this.documents.update((docs) =>
+      docs.map((d) =>
+        d.key === key && d.path === path
+          ? { ...d, ...content, dirty: false, revision: d.revision + 1 }
+          : d,
+      ),
+    );
   }
 
   /** Shows or hides the sidebar; which panel it shows is chosen by the route. */

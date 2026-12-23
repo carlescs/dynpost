@@ -98,14 +98,8 @@ export class ScheduleDialog implements OnInit {
     const days = this.selectedDays();
     if (this.usesDays() && !days.length) return 'Pick at least one day.';
     switch (this.kind()) {
-      case 'interval': {
-        const every = Math.trunc(this.every());
-        const everyMinutes = this.unit() === 'hours' ? every * 60 : every;
-        if (!(everyMinutes >= 1)) return 'Run at most once a minute.';
-        return this.windowed()
-          ? { enabled, kind: 'interval', everyMinutes, from: this.from(), to: this.to(), days }
-          : { enabled, kind: 'interval', everyMinutes };
-      }
+      case 'interval':
+        return this.intervalSchedule(enabled, days);
       case 'times': {
         const times = this.times().filter((time) => time);
         if (!times.length) return 'Add at least one time of day.';
@@ -146,6 +140,16 @@ export class ScheduleDialog implements OnInit {
     } catch (error) {
       this.error.set(message(error));
     }
+  }
+
+  /** An interval as edited, or why it isn't valid. */
+  private intervalSchedule(enabled: boolean, days: string[]): RunScheduleDto | string {
+    const every = Math.trunc(this.every());
+    const everyMinutes = this.unit() === 'hours' ? every * 60 : every;
+    if (!(everyMinutes >= 1)) return 'Run at most once a minute.';
+    return this.windowed()
+      ? { enabled, kind: 'interval', everyMinutes, from: this.from(), to: this.to(), days }
+      : { enabled, kind: 'interval', everyMinutes };
   }
 
   protected toggleDay(day: string): void {

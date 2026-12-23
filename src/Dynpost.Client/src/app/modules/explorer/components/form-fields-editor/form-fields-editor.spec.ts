@@ -17,7 +17,7 @@ class FakeCodeEditor {
   readonly highlightVariables = input(false);
   readonly variables = input<VariableLookup | null>(null);
   readonly valueChange = output<string>();
-  readonly submit = output<void>();
+  readonly submitted = output<void>();
 }
 
 describe('FormFieldsEditor', () => {

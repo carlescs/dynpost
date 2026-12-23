@@ -413,118 +413,129 @@ export class EnvironmentStore {
     root: string,
   ): Promise<void> {
     const available = new Set(environments.map((environment) => environment.id));
+    const isStale = () => load !== this.loadCount || this.root() !== root;
     const globals = this.drafts().find(
       (draft) => isGlobals(draft) && !draft.dirty && touches(paths, 'dynpost.yaml'),
     );
-    if (globals) {
-      try {
-        const loaded = await this.bridge.send('globals.load');
-        if (load !== this.loadCount || this.root() !== root) return;
-        this.patchDraft(globals.key, (current) =>
-          current.dirty
-            ? current
-            : { ...current, variables: loaded.variables, revision: current.revision + 1 },
-        );
-      } catch {
-        // Keep the open globals if dynpost.yaml can't currently be read.
-      }
-    }
+    if (globals) await this.reloadGlobals(globals.key, isStale);
+    if (isStale()) return;
     const targets = this.drafts().filter(
       (draft) => draft.id && !isGlobals(draft) && touches(paths, environmentPath(draft.id)),
     );
-    for (const draft of targets) {
-      if (load !== this.loadCount || this.root() !== root) return;
-      if (!available.has(draft.id!)) {
-        const current = this.drafts().find((candidate) => candidate.key === draft.key);
-        if (!current || current.id !== draft.id) continue;
-        if (current.dirty) {
-          this.onDisk.forget(draft.key);
-          this.patchDraft(draft.key, (candidate) => ({ ...candidate, id: null }));
-        } else {
-          this.remove(draft.key);
-        }
-        continue;
-      }
-      try {
-        const environment = await this.bridge.send('environment.load', { id: draft.id! });
-        if (load !== this.loadCount || this.root() !== root) return;
-        const content = onDiskContent(environment);
-        const current = this.drafts().find((candidate) => candidate.key === draft.key);
-        // Unchanged (such as after the app's own save): leave the draft alone.
-        if (current?.id !== draft.id || !this.onDisk.differs(draft.key, content)) continue;
-        if (current.dirty) {
-          const reload = await this.onDisk.ask(draft.key, () => {
-            this.workspace.activateTab(draft.key);
-            return this.dialogs.confirm(
-              changedOnDisk(`The environment "${current.name}"`),
-              CHANGED_ON_DISK,
-            );
-          });
-          if (reload === null) continue;
-          this.onDisk.remember(draft.key, content);
-          if (!reload) continue;
-        } else {
-          this.onDisk.remember(draft.key, content);
-        }
-        this.patchDraft(draft.key, (candidate) =>
-          candidate.id === draft.id
-            ? {
-                ...candidate,
-                ...environment,
-                cookieJar: !!environment.cookieJar,
-                color: environment.color ?? null,
-                dirty: false,
-                revision: candidate.revision + 1,
-              }
-            : candidate,
+    for (const { key, id } of targets) {
+      if (isStale()) return;
+      if (available.has(id!)) await this.reloadDraft(key, id!, isStale);
+      else this.detachDraft(key, id!);
+    }
+  }
+
+  private async reloadGlobals(key: string, isStale: () => boolean): Promise<void> {
+    try {
+      const { variables } = await this.bridge.send('globals.load');
+      if (isStale()) return;
+      this.patchDraft(key, (current) =>
+        current.dirty ? current : { ...current, variables, revision: current.revision + 1 },
+      );
+    } catch {
+      // Keep the open globals if dynpost.yaml can't currently be read.
+    }
+  }
+
+  /** The file of an open environment is gone: closes it, or keeps its unsaved edits as a new one. */
+  private detachDraft(key: string, id: string): void {
+    const current = this.drafts().find((candidate) => candidate.key === key);
+    if (current?.id !== id) return;
+    if (current.dirty) {
+      this.onDisk.forget(key);
+      this.patchDraft(key, (candidate) => ({ ...candidate, id: null }));
+    } else {
+      this.remove(key);
+    }
+  }
+
+  /** Re-reads an open environment, asking first when it has unsaved edits. */
+  private async reloadDraft(key: string, id: string, isStale: () => boolean): Promise<void> {
+    try {
+      const environment = await this.bridge.send('environment.load', { id });
+      if (isStale()) return;
+      const content = onDiskContent(environment);
+      const current = this.drafts().find((candidate) => candidate.key === key);
+      // Unchanged (such as after the app's own save): leave the draft alone.
+      if (current?.id !== id || !this.onDisk.differs(key, content)) return;
+      const accepted = await this.onDisk.accept(key, content, current.dirty, () => {
+        this.workspace.activateTab(key);
+        return this.dialogs.confirm(
+          changedOnDisk(`The environment "${current.name}"`),
+          CHANGED_ON_DISK,
         );
-      } catch {
-        // Keep an open draft if its file exists but cannot currently be read.
-      }
+      });
+      if (!accepted) return;
+      this.patchDraft(key, (candidate) =>
+        candidate.id === id
+          ? {
+              ...candidate,
+              ...environment,
+              cookieJar: !!environment.cookieJar,
+              color: environment.color ?? null,
+              dirty: false,
+              revision: candidate.revision + 1,
+            }
+          : candidate,
+      );
+    } catch {
+      // Keep an open draft if its file exists but cannot currently be read.
     }
   }
 
   private async loadVariables(load: number): Promise<void> {
     const id = this.activeId();
-    let variables: VariableLookup = new Map();
     // The workspace globals apply below the environment's variables.
-    const globals = new Map<string, VariableInfo>();
+    const globals = await this.globalVariables();
+    const own = id ? await this.environmentVariables(id) : [];
+    if (load === this.loadCount) this.variables.set(new Map([...globals, ...own]));
+  }
+
+  private async globalVariables(): Promise<[string, VariableInfo][]> {
     try {
-      for (const v of (await this.bridge.send('globals.load')).variables) {
-        if (!v.secret || v.value)
-          globals.set(v.name, { value: v.value, secret: v.secret, global: true });
-      }
+      const { variables } = await this.bridge.send('globals.load');
+      return usable(variables).map((v) => [
+        v.name,
+        { value: v.value, secret: v.secret, global: true },
+      ]);
     } catch {
       // Unreadable globals are reported when sending.
+      return [];
     }
-    if (id) {
-      try {
-        const environment = await this.bridge.send('environment.load', { id });
-        const lookup = new Map<string, VariableInfo>(
-          environment.variables
-            .filter((v) => !v.secret || v.value)
-            .map((v) => [v.name, { value: v.value, secret: v.secret }]),
-        );
-        // Captured values take precedence, as when sending.
-        const secret = new Set(environment.variables.filter((v) => v.secret).map((v) => v.name));
-        try {
-          for (const c of await this.bridge.send('capture.list', { environment: id })) {
-            lookup.set(c.name, { value: c.value, secret: secret.has(c.name), captured: true });
-          }
-        } catch {
-          // Unreadable captured values are reported when sending.
-        }
-        variables = lookup;
-      } catch {
-        // An unreadable environment defines nothing; sending explains why.
-      }
+  }
+
+  /** An environment's variables, with the values captured from responses over its own. */
+  private async environmentVariables(id: string): Promise<[string, VariableInfo][]> {
+    let variables: EnvironmentVariableDto[];
+    try {
+      ({ variables } = await this.bridge.send('environment.load', { id }));
+    } catch {
+      // An unreadable environment defines nothing; sending explains why.
+      return [];
     }
-    if (globals.size) {
-      const combined = new Map(globals);
-      for (const [name, info] of variables) combined.set(name, info);
-      variables = combined;
+    const own = usable(variables).map((v): [string, VariableInfo] => [
+      v.name,
+      { value: v.value, secret: v.secret },
+    ]);
+    const secret = new Set(variables.filter((v) => v.secret).map((v) => v.name));
+    try {
+      // Captured values take precedence, as when sending.
+      const captured = await this.bridge.send('capture.list', { environment: id });
+      return [
+        ...own,
+        ...captured.map((c): [string, VariableInfo] => [
+          c.name,
+          { value: c.value, secret: secret.has(c.name), captured: true },
+        ]),
+      ];
+    } catch {
+      // Unreadable captured values are reported when sending.
+      return own;
     }
-    if (load === this.loadCount) this.variables.set(variables);
   }
 
   private report(error: unknown): void {
@@ -532,6 +543,11 @@ export class EnvironmentStore {
       error instanceof BridgeError || error instanceof Error ? error.message : String(error),
     );
   }
+}
+
+/** The variables that have a value here: a secret without one isn't defined on this computer. */
+function usable(variables: EnvironmentVariableDto[]): EnvironmentVariableDto[] {
+  return variables.filter((v) => !v.secret || v.value);
 }
 
 /** What an environment draft shows of its file, to compare what was read or written. */

@@ -148,7 +148,7 @@ describe('FolderSettingsStore', () => {
     dialogs.confirm.mockResolvedValue(false);
 
     await store.close(key);
-    expect(store.drafts().length).toBe(1);
+    expect(store.drafts()).toHaveLength(1);
 
     dialogs.confirm.mockResolvedValue(true);
     await store.close(key);

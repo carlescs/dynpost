@@ -3,6 +3,7 @@ import { Bridge, BridgeError } from './bridge';
 import {
   ERROR_CODES,
   RunComparisonDto,
+  RunPlanDocumentDto,
   RunPlanFileDto,
   RunResultDto,
   RunSummaryDto,
@@ -14,7 +15,7 @@ import { CHANGED_ON_DISK, DISCARD, Dialogs, changedOnDisk } from './dialogs';
 import { touches } from '../models/disk-changes';
 import { joinPath } from './tree-state';
 import { DateFormatStore } from './date-format-store';
-import { NotificationStore } from './notification-store';
+import { NoticeTone, NotificationStore } from './notification-store';
 
 /** A run plan open in an editor tab, with the run it shows. */
 export interface RunPlanDraft {
@@ -183,41 +184,46 @@ export class RunStore {
    */
   async reloadFromDisk(paths?: string[]): Promise<void> {
     for (const draft of this.drafts()) {
-      if (touches(paths, draft.path)) {
-        const { key, path } = draft;
-        try {
-          const document = await this.bridge.send('runPlan.open', { path });
-          const current = this.find(key);
-          if (current?.path === path && document.yaml === current.savedYaml) {
-            // Unchanged on disk (such as after the app's own save), but the files it uses may have.
-            if (document.error !== current.error)
-              this.patch(key, (d) => (d.path === path ? { ...d, error: document.error } : d));
-          } else if (current?.path === path) {
-            const reload = !isRunPlanDirty(current) || (await this.askReload(key, path));
-            if (reload !== null)
-              this.patch(key, (d) =>
-                d.path !== path
-                  ? d
-                  : reload
-                    ? { ...d, yaml: document.yaml, savedYaml: document.yaml, error: document.error }
-                    : // Keep theirs; it stays unsaved, and isn't asked about again until the file changes once more.
-                      { ...d, savedYaml: document.yaml },
-              );
-          }
-        } catch (error) {
-          if (error instanceof BridgeError && error.code === ERROR_CODES.notFound) {
-            const current = this.find(key);
-            if (current?.path === path && !isRunPlanRunning(current)) this.remove(key);
-          } else {
-            this.report(error, key);
-          }
-          continue;
-        }
-      }
-      if (this.find(draft.key) && !isRunPlanRunning(this.find(draft.key)!)) {
-        await this.loadHistory(draft.key);
-      }
+      const { key, path } = draft;
+      if (touches(paths, path) && !(await this.reloadPlan(key, path))) continue;
+      const open = this.find(key);
+      if (open && !isRunPlanRunning(open)) await this.loadHistory(key);
     }
+  }
+
+  /** Re-reads the file of an open plan; `false` when it can't be read, or is gone. */
+  private async reloadPlan(key: string, path: string): Promise<boolean> {
+    try {
+      const document = await this.bridge.send('runPlan.open', { path });
+      const current = this.find(key);
+      if (current?.path === path) await this.applyFromDisk(current, document);
+      return true;
+    } catch (error) {
+      if (error instanceof BridgeError && error.code === ERROR_CODES.notFound) {
+        const current = this.find(key);
+        if (current?.path === path && !isRunPlanRunning(current)) this.remove(key);
+      } else {
+        this.report(error, key);
+      }
+      return false;
+    }
+  }
+
+  private async applyFromDisk(current: RunPlanDraft, document: RunPlanDocumentDto): Promise<void> {
+    const { key, path } = current;
+    const { yaml, error } = document;
+    let change: Partial<RunPlanDraft>;
+    if (yaml === current.savedYaml) {
+      // Unchanged on disk (such as after the app's own save), but the files it uses may have.
+      if (error === current.error) return;
+      change = { error };
+    } else {
+      const reload = !isRunPlanDirty(current) || (await this.askReload(key, path));
+      if (reload === null) return;
+      // Keeping theirs leaves it unsaved; it isn't asked about again until the file changes once more.
+      change = reload ? { yaml, savedYaml: yaml, error } : { savedYaml: yaml };
+    }
+    this.patch(key, (d) => (d.path === path ? { ...d, ...change } : d));
   }
 
   /**
@@ -278,10 +284,12 @@ export class RunStore {
   async scheduled(notice: ScheduledRunNotice): Promise<void> {
     const { root, path, runId, state } = notice;
     const here = root === this.root();
-    const ok = state === 'completed' && notice.passed !== false;
+    let tone: NoticeTone = 'error';
+    if (state === 'started') tone = 'info';
+    else if (state === 'completed' && notice.passed !== false) tone = 'success';
     this.notifications.push({
       key: `${root}\n${path}`,
-      tone: state === 'started' ? 'info' : ok ? 'success' : 'error',
+      tone,
       title: notice.title,
       message: here ? notice.message : `In ${notice.workspace}: ${notice.message}`,
       action: {
