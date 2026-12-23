@@ -53,7 +53,7 @@ export function buildRunTree(
   const sort = (nodes: RunTreeNode[]): RunTreeNode[] => {
     nodes.sort(
       (a, b) =>
-        (a.kind === b.kind ? 0 : a.kind === 'folder' ? -1 : 1) ||
+        Number(b.kind === 'folder') - Number(a.kind === 'folder') ||
         a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) ||
         a.path.localeCompare(b.path),
     );

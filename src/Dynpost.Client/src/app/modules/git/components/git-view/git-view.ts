@@ -316,7 +316,10 @@ function buildTree(section: SectionId, changes: GitChange[], collapsed: Set<stri
     let node = root;
     for (const part of parts.slice(0, -1)) {
       let next = node.folders.get(part);
-      if (!next) node.folders.set(part, (next = { folders: new Map(), files: [] }));
+      if (!next) {
+        next = { folders: new Map(), files: [] };
+        node.folders.set(part, next);
+      }
       node = next;
     }
     node.files.push(change);

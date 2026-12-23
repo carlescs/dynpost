@@ -40,7 +40,7 @@ describe('RunEditor', () => {
     return fixture;
   }
   const zones = (element: HTMLElement) =>
-    [...element.querySelectorAll('[data-zone]')].map((zone) => zone.getAttribute('data-zone'));
+    [...element.querySelectorAll<HTMLElement>('[data-zone]')].map((zone) => zone.dataset['zone']);
 
   it('shows whether the plan runs on a schedule', () => {
     const button = (fixture: ReturnType<typeof create>) =>

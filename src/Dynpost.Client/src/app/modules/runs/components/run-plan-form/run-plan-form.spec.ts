@@ -116,8 +116,8 @@ describe('RunPlanForm', () => {
 
     fixture.componentRef.setInput('yaml', emitted[0]);
     fixture.detectChanges();
-    const load = element.querySelectorAll('[data-environment]')[1];
-    expect(load.hasAttribute('data-disabled')).toBe(true);
+    const load = element.querySelectorAll<HTMLElement>('[data-environment]')[1];
+    expect('disabled' in load.dataset).toBe(true);
     expect(load.textContent).toContain('Disabled: not used');
     expect(summary()).toContain('5 users × 10 iterations × 1 request = 50 requests');
     expect(element.querySelector('[data-no-environment-enabled]')).toBeNull();
@@ -173,8 +173,8 @@ describe('RunPlanForm', () => {
       '  - a.yaml\n  - b.yaml\n  - c.yaml\ndisabled:\n  - c.yaml\norder: random\n',
     );
     const { element } = create(plan);
-    const steps = [...element.querySelectorAll('[data-step]')];
-    expect(steps.map((step) => step.hasAttribute('data-disabled'))).toEqual([false, false, true]);
+    const steps = [...element.querySelectorAll<HTMLElement>('[data-step]')];
+    expect(steps.map((step) => 'disabled' in step.dataset)).toEqual([false, false, true]);
     expect(steps[2].textContent).toContain('Disabled: not sent');
     const shares = [...element.querySelectorAll('[data-share]')].map((s) => s.textContent!.trim());
     expect(shares).toEqual(['50%', '50%', '0%']);

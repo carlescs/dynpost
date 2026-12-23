@@ -1,4 +1,4 @@
-import { Directive, ElementRef, computed, inject } from '@angular/core';
+import { Directive, ElementRef, OnDestroy, computed, inject } from '@angular/core';
 import { CdkDrag, CdkDropList } from '@angular/cdk/drag-drop';
 import { TreeItem, TreeState } from '../../services/tree-state';
 
@@ -20,7 +20,7 @@ import { TreeItem, TreeState } from '../../services/tree-state';
     '[class.outline-sky-500]': 'isTarget()',
   },
 })
-export class FolderDrop {
+export class FolderDrop implements OnDestroy {
   private readonly state = inject(TreeState);
   private readonly list = inject<CdkDropList<string>>(CdkDropList);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;

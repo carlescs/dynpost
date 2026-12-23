@@ -69,7 +69,7 @@ public sealed class OAuth2Tokens(IHttpSender sender, IOAuth2TokenStore store, IA
             var refreshed = await RequestAsync(settings, OAuth2Flow.RefreshRequest(settings, refreshToken), refreshToken, cancellationToken);
             if (refreshed.IsSuccess)
             {
-                return await KeepAsync(settings, root, environmentId, refreshed.Value, cancellationToken);
+                return await KeepAsync(settings, root, environmentId, refreshed.Value);
             }
 
             if (refreshed.Error!.Code != OAuth2Errors.GrantRejectedCode)
@@ -97,7 +97,7 @@ public sealed class OAuth2Tokens(IHttpSender sender, IOAuth2TokenStore store, IA
         var token = settings.Grant == OAuth2Grant.ClientCredentials
             ? await RequestAsync(settings, OAuth2Flow.ClientCredentialsRequest(settings), null, cancellationToken)
             : await SignInAsync(settings, cancellationToken);
-        return token.IsSuccess ? await KeepAsync(settings, root, environmentId, token.Value, cancellationToken) : token.Error!;
+        return token.IsSuccess ? await KeepAsync(settings, root, environmentId, token.Value) : token.Error!;
     }
 
     /// <summary>The cached token for these settings, expired or not, or <c>null</c>.</summary>
@@ -126,7 +126,7 @@ public sealed class OAuth2Tokens(IHttpSender sender, IOAuth2TokenStore store, IA
     /// Caches a token. The token is worth using even if the cache can't be written, so a failure
     /// to save is not an error.
     /// </summary>
-    private async Task<Result<OAuth2Token>> KeepAsync(OAuth2Settings settings, string? root, string? environmentId, OAuth2Token token, CancellationToken cancellationToken)
+    private async Task<Result<OAuth2Token>> KeepAsync(OAuth2Settings settings, string? root, string? environmentId, OAuth2Token token)
     {
         var environment = environmentId ?? string.Empty;
         if (root is null)

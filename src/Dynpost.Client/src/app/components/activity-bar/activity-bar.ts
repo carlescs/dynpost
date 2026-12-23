@@ -121,9 +121,10 @@ export class ActivityBar {
   /** Alt+Up and Alt+Down move the focused activity, the keyboard's way of dragging it. */
   protected onKeydown(event: KeyboardEvent, index: number): void {
     if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const target =
-      event.key === 'ArrowUp' ? index - 1 : event.key === 'ArrowDown' ? index + 1 : null;
-    if (target === null) return;
+    let target: number;
+    if (event.key === 'ArrowUp') target = index - 1;
+    else if (event.key === 'ArrowDown') target = index + 1;
+    else return;
     event.preventDefault();
     event.stopPropagation();
     if (target < 0 || target >= this.order().length) return;

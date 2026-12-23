@@ -14,19 +14,21 @@ class TestTreeState extends TreeState {
   }
 }
 
+/** The drop lists by folder path, and the one under the pointer. */
+let lists: Record<string, HTMLElement>;
+let under: HTMLElement | null;
+
+/** Moves the pointer during a drag over the drop list of `path` (or off the tree for `null`). */
+function pointAt(path: string | null): void {
+  under = path === null ? null : lists[path];
+  window.dispatchEvent(new MouseEvent('pointermove', { clientX: 1, clientY: 1 }));
+}
+
 describe('TreeState', () => {
   let state: TestTreeState;
-  let lists: Record<string, HTMLElement>;
-  let under: HTMLElement | null;
 
   const request: TreeItem = { path: 'users/get-user.yaml', kind: 'request' };
   const folder: TreeItem = { path: 'users', kind: 'folder' };
-
-  /** Moves the pointer during a drag over the drop list of `path` (or off the tree for `null`). */
-  function pointAt(path: string | null): void {
-    under = path === null ? null : lists[path];
-    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 1, clientY: 1 }));
-  }
 
   beforeEach(() => {
     TestBed.configureTestingModule({ providers: [TestTreeState] });
@@ -112,8 +114,6 @@ describe('TreeState', () => {
 
 describe('TreeState selection', () => {
   let state: TestTreeState;
-  let under: HTMLElement | null;
-  const lists: Record<string, HTMLElement> = {};
 
   const users: TreeItem = {
     path: 'users',
@@ -128,15 +128,11 @@ describe('TreeState selection', () => {
   const getUser = users.children![1];
   const paths = () => [...state.selected()].sort();
 
-  function pointAt(path: string | null): void {
-    under = path === null ? null : lists[path];
-    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 1, clientY: 1 }));
-  }
-
   beforeEach(() => {
     TestBed.configureTestingModule({ providers: [TestTreeState] });
     state = TestBed.inject(TestTreeState);
     state.items.set([users, orders, top]);
+    lists = {};
     for (const path of ['', 'users', 'users/admin', 'orders']) {
       lists[path] = document.createElement('div');
       state.registerDropList(lists[path], () => path);

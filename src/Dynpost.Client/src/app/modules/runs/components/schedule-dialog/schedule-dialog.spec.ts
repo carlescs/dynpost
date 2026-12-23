@@ -15,13 +15,10 @@ describe('ScheduleDialog', () => {
 
   async function create(schedule: RunScheduleDto | null) {
     preview = { nextRuns: [], error: null };
-    send = vi.fn(async (type: string, payload: { schedule: RunScheduleDto | null }) =>
-      type === 'runSchedule.get'
-        ? schedule
-        : type === 'runSchedule.preview'
-          ? preview
-          : payload.schedule,
-    );
+    send = vi.fn(async (type: string, payload: { schedule: RunScheduleDto | null }) => {
+      if (type === 'runSchedule.get') return schedule;
+      return type === 'runSchedule.preview' ? preview : payload.schedule;
+    });
     close = vi.fn();
     TestBed.configureTestingModule({
       providers: [

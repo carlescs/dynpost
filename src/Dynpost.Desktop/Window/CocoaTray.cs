@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Photino.NET;
@@ -35,7 +36,7 @@ internal sealed class CocoaTray : TrayIcon
             return false;
         }
 
-        s_actions = menu;
+        SetActions(menu);
         var statusBar = Send(Class("NSStatusBar"), Sel("systemStatusBar"));
         _item = Send(SendDouble(statusBar, Sel("statusItemWithLength:"), VariableLength), Sel("retain"));
         if (_item == IntPtr.Zero)
@@ -83,8 +84,12 @@ internal sealed class CocoaTray : TrayIcon
         Send(_target, Sel("release"));
         _item = IntPtr.Zero;
         _target = IntPtr.Zero;
-        s_actions = null;
+        SetActions(null);
     }
+
+    /// <summary>Sets the menu the run-time class's methods call; the class is shared by the process, so its menu is too.</summary>
+    [MethodImpl(MethodImplOptions.Synchronized)]
+    private static void SetActions(TrayMenu? menu) => s_actions = menu;
 
     public override void HideWindow(PhotinoWindow window)
     {

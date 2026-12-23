@@ -115,14 +115,15 @@ export function describeVariable(name: string, variables: VariableLookup | null)
   if (!variables) return `Variable ${name}`;
   const variable = variables.get(name);
   if (!variable) return `${name} is not defined in the selected environment or the globals`;
-  const source = variable.captured
-    ? ' (captured)'
-    : variable.folder
-      ? ` (set by the folder ${variable.folder})`
-      : variable.global
-        ? ' (workspace global)'
-        : '';
+  const source = variableSource(variable);
   return variable.secret
     ? `${name}: secret value${source}`
     : `${name} = ${variable.value}${source}`;
+}
+
+/** Where a variable's value comes from, when it isn't the selected environment. */
+function variableSource(variable: VariableInfo): string {
+  if (variable.captured) return ' (captured)';
+  if (variable.folder) return ` (set by the folder ${variable.folder})`;
+  return variable.global ? ' (workspace global)' : '';
 }

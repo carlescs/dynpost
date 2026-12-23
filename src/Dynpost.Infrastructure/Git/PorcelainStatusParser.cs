@@ -26,9 +26,11 @@ internal static class PorcelainStatusParser
         var changes = new List<GitChange>();
 
         var records = output.Split('\0');
-        for (var i = 0; i < records.Length; i++)
+        var next = 0;
+        while (next < records.Length)
         {
-            var record = records[i];
+            var record = records[next];
+            next++;
             if (record.Length < 2)
             {
                 continue;
@@ -40,7 +42,7 @@ internal static class PorcelainStatusParser
             }
             else
             {
-                ParseEntry(records, ref i, changes, workspacePrefix);
+                ParseEntry(record, records, ref next, changes, workspacePrefix);
             }
         }
 
@@ -57,10 +59,9 @@ internal static class PorcelainStatusParser
             IsUpstreamGone: upstream is not null && !hasCounts);
     }
 
-    /// <summary>Adds the change of the entry at <paramref name="i"/>; a rename or copy also reads its original path.</summary>
-    private static void ParseEntry(string[] records, ref int i, List<GitChange> changes, string workspacePrefix)
+    /// <summary>Adds the change of an entry; a rename or copy also reads its original path, the record at <paramref name="next"/>.</summary>
+    private static void ParseEntry(string record, string[] records, ref int next, List<GitChange> changes, string workspacePrefix)
     {
-        var record = records[i];
         switch (record[0])
         {
             // 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
@@ -79,7 +80,7 @@ internal static class PorcelainStatusParser
             case '2':
             {
                 var fields = record.Split(' ', 10);
-                var originalPath = i + 1 < records.Length ? records[++i] : null;
+                var originalPath = next < records.Length ? records[next++] : null;
                 if (fields.Length == 10)
                 {
                     AddRenameOrCopy(changes, workspacePrefix, fields[9], originalPath, fields[8], IndexState(fields[1]));

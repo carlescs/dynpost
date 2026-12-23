@@ -52,6 +52,23 @@ export class DiskSnapshots {
   }
 
   /**
+   * Whether to load `content`, read from disk, into the tab `key`: always when it has no unsaved
+   * edits, else what the user answers to `question`. Either answer remembers the content, so the
+   * user isn't asked again until the file changes once more; `false` while already being asked.
+   */
+  async accept(
+    key: string,
+    content: unknown,
+    dirty: boolean,
+    question: () => Promise<boolean>,
+  ): Promise<boolean> {
+    const reload = !dirty || (await this.ask(key, question));
+    if (reload === null) return false;
+    this.remember(key, content);
+    return reload;
+  }
+
+  /**
    * Asks `question` for the tab `key` unless it is already being asked; resolves to its answer, or
    * `null` when the question was already open.
    */

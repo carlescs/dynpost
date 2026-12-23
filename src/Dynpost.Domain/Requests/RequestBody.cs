@@ -38,14 +38,9 @@ public sealed record RequestBody(BodyType Type, string Content, string Variables
 
     public override int GetHashCode() => HashCode.Combine(Type, Content, Variables, Fields?.Count);
 
-    private bool PrintMembers(System.Text.StringBuilder builder)
+    public override string ToString()
     {
-        builder.Append($"Type = {Type}, Content = {Content}, Variables = {Variables}");
-        if (Fields is not null)
-        {
-            builder.Append($", Fields = [{string.Join(", ", Fields)}]");
-        }
-
-        return true;
+        var fields = Fields is null ? string.Empty : $", Fields = [{string.Join(", ", Fields)}]";
+        return $"{nameof(RequestBody)} {{ Type = {Type}, Content = {Content}, Variables = {Variables}{fields} }}";
     }
 }

@@ -179,7 +179,7 @@
           @defer {
             <app-run-comparison
               [comparison]="d.comparison"
-              (close)="store.closeComparison(d.key)"
+              (closed)="store.closeComparison(d.key)"
             />
           }
           @if (d.history.length) {
@@ -187,7 +187,7 @@
               <app-run-history
                 [runs]="d.history"
                 [selected]="null"
-                (select)="store.show(d.key, $event)"
+                (runSelected)="store.show(d.key, $event)"
                 (remove)="store.deleteRuns(d.key, $event)"
                 (clear)="store.clearHistory(d.key)"
                 (compare)="compare(d.key, $event)"
@@ -210,7 +210,7 @@
                 <app-run-history
                   [runs]="d.history"
                   [selected]="d.run?.runId ?? null"
-                  (select)="store.show(d.key, $event)"
+                  (runSelected)="store.show(d.key, $event)"
                   (remove)="store.deleteRuns(d.key, $event)"
                   (clear)="store.clearHistory(d.key)"
                   (compare)="compare(d.key, $event)"
@@ -233,7 +233,7 @@
               <app-run-history
                 [runs]="d.history"
                 [selected]="null"
-                (select)="store.show(d.key, $event)"
+                (runSelected)="store.show(d.key, $event)"
                 (remove)="store.deleteRuns(d.key, $event)"
                 (clear)="store.clearHistory(d.key)"
                 (compare)="compare(d.key, $event)"

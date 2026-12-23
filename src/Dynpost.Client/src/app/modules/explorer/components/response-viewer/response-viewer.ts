@@ -182,7 +182,7 @@ export class ResponseViewer {
   protected readonly authDropped = computed(() => {
     const hops = this.sentHops();
     const hasAuth = (hop: SentHop) => hop.headers.some((h) => /^authorization$/i.test(h.key));
-    return hops.length > 1 && !hasAuth(hops[hops.length - 1]) && hops.some(hasAuth);
+    return hops.length > 1 && !hasAuth(hops.at(-1)!) && hops.some(hasAuth);
   });
 
   /** A JSONPath that narrows the pretty JSON body; Raw still shows the whole body. */

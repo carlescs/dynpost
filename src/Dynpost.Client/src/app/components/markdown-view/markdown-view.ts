@@ -7,7 +7,12 @@ import { renderMarkdown } from '../../models/markdown';
  */
 @Component({
   selector: 'app-markdown-view',
-  host: { class: 'block' },
+  // On the host: these catch the clicks (the keyboard's too) on the links in the rendered text.
+  host: {
+    class: 'block',
+    '(click)': 'stayInApp($event)',
+    '(auxclick)': 'stayInApp($event)',
+  },
   templateUrl: './markdown-view.html',
   styleUrl: './markdown-view.scss',
 })

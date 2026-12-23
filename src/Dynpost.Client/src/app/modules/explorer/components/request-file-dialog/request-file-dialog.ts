@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { FaIconComponent } from '@fortawesome/angular-fontawesome';
 import { faCheck, faCopy, faXmark } from '@fortawesome/free-solid-svg-icons';
 import { CodeEditor } from '../../../../components/code-editor/code-editor';
@@ -26,7 +26,7 @@ export interface RequestFileData {
   imports: [FaIconComponent, CodeEditor],
   templateUrl: './request-file-dialog.html',
 })
-export class RequestFileDialog {
+export class RequestFileDialog implements OnInit {
   private readonly bridge = inject(Bridge);
   protected readonly data = inject<RequestFileData>(DIALOG_DATA);
   protected readonly ref = inject(DialogRef<void>);
@@ -38,11 +38,13 @@ export class RequestFileDialog {
   protected readonly faCopy = faCopy;
   protected readonly faCheck = faCheck;
 
-  constructor() {
-    this.bridge.send('request.viewFile', { request: this.data.request, path: this.data.path }).then(
-      (text) => this.text.set(text),
-      (error: unknown) => this.error.set(error instanceof Error ? error.message : String(error)),
-    );
+  async ngOnInit(): Promise<void> {
+    try {
+      const { request, path } = this.data;
+      this.text.set(await this.bridge.send('request.viewFile', { request, path }));
+    } catch (error) {
+      this.error.set(error instanceof Error ? error.message : String(error));
+    }
   }
 
   protected async copy(): Promise<void> {

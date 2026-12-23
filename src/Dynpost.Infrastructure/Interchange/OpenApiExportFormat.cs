@@ -118,7 +118,12 @@ internal static partial class OpenApiExportFormat
             }
 
             var method = (request.Body.Type == BodyType.Graphql ? "POST" : request.Method.ToName()).ToLowerInvariant();
-            var item = paths.TryGetValue(path, out var existing) ? existing : paths[path] = new JsonObject();
+            if (!paths.TryGetValue(path, out var item))
+            {
+                item = new JsonObject();
+                paths[path] = item;
+            }
+
             if (item.ContainsKey(method))
             {
                 warnings.Add($"Skipped '{request.Name}': another request is already {method.ToUpperInvariant()} {path}.");

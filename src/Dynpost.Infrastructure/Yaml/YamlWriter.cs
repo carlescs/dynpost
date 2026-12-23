@@ -162,7 +162,7 @@ internal sealed partial class YamlWriter
         && value.Length > 0
         && value[0] is not ('\n' or ' ' or '\t')
         && !value.Any(c => c != '\n' && c != '\t' && char.IsControl(c))
-        && !value.Contains('﻿');
+        && !value.Contains('\uFEFF');
 
     /// <summary>
     /// Whether a scalar can be written unquoted and still read back as the same string by any
@@ -170,7 +170,7 @@ internal sealed partial class YamlWriter
     /// </summary>
     private static bool IsPlainSafe(string value)
     {
-        if (value.Length == 0 || value != value.Trim() || value.Any(char.IsControl) || value.Contains('﻿'))
+        if (value.Length == 0 || value != value.Trim() || value.Any(char.IsControl) || value.Contains('\uFEFF'))
         {
             return false;
         }
@@ -208,7 +208,7 @@ internal sealed partial class YamlWriter
                 case '\t': builder.Append("\\t"); break;
                 case '\0': builder.Append("\\0"); break;
                 default:
-                    if (char.IsControl(c) || c == '﻿')
+                    if (char.IsControl(c) || c == '\uFEFF')
                     {
                         builder.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
                     }

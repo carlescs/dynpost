@@ -84,12 +84,14 @@ public sealed class CsvRunDataReader : IRunDataReader
             text = text[1..];
         }
 
-        for (var i = 0; i < text.Length; i++)
+        var i = 0;
+        while (i < text.Length)
         {
             var c = text[i];
             if (quoted)
             {
                 quoted = ReadQuoted(text, ref i, field);
+                i++;
                 continue;
             }
 
@@ -114,6 +116,8 @@ public sealed class CsvRunDataReader : IRunDataReader
                     any = true;
                     break;
             }
+
+            i++;
         }
 
         if (quoted)

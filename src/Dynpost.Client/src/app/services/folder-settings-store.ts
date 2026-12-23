@@ -192,32 +192,31 @@ export class FolderSettingsStore {
     this.changed.update((n) => n + 1);
     const root = this.root();
     for (const draft of this.drafts().filter((d) => touches(paths, file(d.path)))) {
-      try {
-        const settings = await this.bridge.send('folder.settings.load', { path: draft.path });
-        if (this.root() !== root) return;
-        const content = fromSettingsDto(settings);
-        const current = this.drafts().find((d) => d.key === draft.key);
-        if (current?.path !== draft.path || !this.onDisk.differs(draft.key, content)) continue;
-        if (current.dirty) {
-          const reload = await this.onDisk.ask(draft.key, () => {
-            this.workspace.activateTab(draft.key);
-            return this.dialogs.confirm(
-              changedOnDisk(`The settings of the folder "${this.nameOf(draft.path)}"`),
-              CHANGED_ON_DISK,
-            );
-          });
-          if (reload === null) continue;
-          this.onDisk.remember(draft.key, content);
-          if (!reload) continue;
-        } else {
-          this.onDisk.remember(draft.key, content);
-        }
-        this.patchDraft(draft.key, (d) =>
-          d.path === draft.path ? { ...d, ...content, dirty: false, revision: d.revision + 1 } : d,
+      if (this.root() !== root) return;
+      await this.reloadDraft(draft.key, draft.path, root);
+    }
+  }
+
+  private async reloadDraft(key: string, path: string, root: string | null): Promise<void> {
+    try {
+      const settings = await this.bridge.send('folder.settings.load', { path });
+      if (this.root() !== root) return;
+      const content = fromSettingsDto(settings);
+      const current = this.drafts().find((d) => d.key === key);
+      if (current?.path !== path || !this.onDisk.differs(key, content)) return;
+      const accepted = await this.onDisk.accept(key, content, current.dirty, () => {
+        this.workspace.activateTab(key);
+        return this.dialogs.confirm(
+          changedOnDisk(`The settings of the folder "${this.nameOf(path)}"`),
+          CHANGED_ON_DISK,
         );
-      } catch {
-        // Keep the draft open; saving reports what is wrong.
-      }
+      });
+      if (!accepted) return;
+      this.patchDraft(key, (d) =>
+        d.path === path ? { ...d, ...content, dirty: false, revision: d.revision + 1 } : d,
+      );
+    } catch {
+      // Keep the draft open; saving reports what is wrong.
     }
   }
 

@@ -134,29 +134,39 @@ export function formatBulk(fields: FormField[], type: FieldBodyType): string {
  */
 export function bulkProblem(fields: FormField[], type: FieldBodyType): string | null {
   for (const field of fields) {
-    const label = field.name ? `'${field.name}'` : 'A field';
-    const trimmed = (text: string) => text === text.trim();
-    if (/[\r\n]/.test(field.name + field.value + field.contentType + field.fileName)) {
-      return `${label} has line breaks.`;
-    }
-    if (!trimmed(field.name) || !trimmed(field.value)) {
-      return `${label} starts or ends with spaces.`;
-    }
-    if (field.name.includes('=') || field.name.startsWith('~')) {
-      return `${label} has a name with '=' or a leading '~'.`;
-    }
-    if (type === 'urlencoded') {
-      if (field.encode) return `${label} is percent-encoded when sent.`;
-      if ((field.name + field.value).includes('&')) return `${label} contains '&'.`;
-    } else if (field.kind === 'file') {
-      if (/;\s*(type|filename)=/i.test(field.value)) return `${label} has an unusual file path.`;
-      if ((field.contentType + field.fileName).includes(';')) return `${label} has a ';'.`;
-    } else {
-      if (field.value.startsWith('@')) return `${label} is text starting with '@'.`;
-      if (field.contentType) return `${label} has a content type.`;
-    }
+    const problem =
+      commonProblem(field) ??
+      (type === 'urlencoded' ? urlEncodedProblem(field) : multipartProblem(field));
+    if (problem) return `${field.name ? `'${field.name}'` : 'A field'} ${problem}`;
   }
   return null;
+}
+
+/** What bulk-edit text can't hold of a field, whatever the body's type. */
+function commonProblem(field: FormField): string | null {
+  const trimmed = (text: string) => text === text.trim();
+  if (/[\r\n]/.test(field.name + field.value + field.contentType + field.fileName)) {
+    return 'has line breaks.';
+  }
+  if (!trimmed(field.name) || !trimmed(field.value)) return 'starts or ends with spaces.';
+  if (field.name.includes('=') || field.name.startsWith('~')) {
+    return "has a name with '=' or a leading '~'.";
+  }
+  return null;
+}
+
+function urlEncodedProblem(field: FormField): string | null {
+  if (field.encode) return 'is percent-encoded when sent.';
+  return (field.name + field.value).includes('&') ? "contains '&'." : null;
+}
+
+function multipartProblem(field: FormField): string | null {
+  if (field.kind === 'file') {
+    if (/;\s*(type|filename)=/i.test(field.value)) return 'has an unusual file path.';
+    return (field.contentType + field.fileName).includes(';') ? "has a ';'." : null;
+  }
+  if (field.value.startsWith('@')) return "is text starting with '@'.";
+  return field.contentType ? 'has a content type.' : null;
 }
 
 /** The body as text to compare two versions of a request: its fields one per line, or its text. */

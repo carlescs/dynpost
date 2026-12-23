@@ -94,7 +94,7 @@ describe('Shortcuts', () => {
 
     workspace.workspace.set({ name: 'api', root: '/r' });
     shortcuts.handle(press('n', { ctrlKey: true }));
-    expect(workspace.tabs().length).toBe(1);
+    expect(workspace.tabs()).toHaveLength(1);
   });
 
   it('closes the active tab with Ctrl+W, showing its neighbour', async () => {
@@ -117,7 +117,7 @@ describe('Shortcuts', () => {
     shortcuts.handle(press('w', { ctrlKey: true }));
 
     await vi.waitFor(() => expect(git.diff()).toBeNull());
-    expect(workspace.tabs().length).toBe(1);
+    expect(workspace.tabs()).toHaveLength(1);
   });
 
   it('cycles through the tabs with Ctrl+Tab and Ctrl+Shift+Tab', () => {

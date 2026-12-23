@@ -66,7 +66,7 @@ describe('RunComparison', () => {
     const fixture = TestBed.createComponent(RunComparison);
     fixture.componentRef.setInput('comparison', comparison());
     let closed = 0;
-    fixture.componentInstance.close.subscribe(() => closed++);
+    fixture.componentInstance.closed.subscribe(() => closed++);
     fixture.detectChanges();
     const element = fixture.nativeElement as HTMLElement;
     return { element, closed: () => closed };

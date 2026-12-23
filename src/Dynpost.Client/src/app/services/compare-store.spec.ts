@@ -4,7 +4,6 @@ import { BridgeMessages, RequestDto, WorkspaceDto } from '../models/messages';
 import { Bridge, BridgeError } from './bridge';
 import { CompareItem, CompareStore } from './compare-store';
 import { Dialogs } from './dialogs';
-import { RunStore } from './run-store';
 import { WorkspaceStore } from './workspace-store';
 
 const workspace = { name: 'api', root: '/home/me/api', nodes: [] } as unknown as WorkspaceDto;

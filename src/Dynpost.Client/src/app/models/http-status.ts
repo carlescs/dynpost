@@ -254,18 +254,21 @@ const CLASSES: Record<string, HttpStatusInfo> = {
   '5': { name: 'Server Error', description: 'The server failed to fulfil a valid request.' },
 };
 
+/** A status code as responses, runs and assertions give it; it may be missing or not a number. */
+type StatusCode = string | number | null | undefined;
+
 /**
  * The name and explanation of a status code, falling back to its class (2xx, 4xx, ...) for codes
  * that are not registered; `null` when the code is not a valid status.
  */
-export function httpStatusInfo(code: string | number | null | undefined): HttpStatusInfo | null {
+export function httpStatusInfo(code: StatusCode): HttpStatusInfo | null {
   const value = Number(code);
   if (!Number.isInteger(value) || value < 100 || value > 599) return null;
   return STATUSES[value] ?? CLASSES[String(value)[0]];
 }
 
 /** The standard name of a status code (`Not Found`), or `''` when it has none. */
-export function httpStatusName(code: string | number | null | undefined): string {
+export function httpStatusName(code: StatusCode): string {
   const value = Number(code);
   return STATUSES[value]?.name ?? '';
 }
@@ -274,7 +277,7 @@ export function httpStatusName(code: string | number | null | undefined): string
  * A tooltip for a status code: `404 Not Found — The server cannot find the requested resource.`
  * Unregistered codes are described by their class; anything else gets just the value.
  */
-export function httpStatusTooltip(code: string | number | null | undefined): string {
+export function httpStatusTooltip(code: StatusCode): string {
   const info = httpStatusInfo(code);
   if (!info) return String(code ?? '');
   const value = Number(code);
