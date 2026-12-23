@@ -54,7 +54,8 @@ Before writing anything, read an existing message all the way through and copy i
 2. If it takes a payload, add an `internal sealed record <Name>Payload(...)` next to the
    others. Optional fields get C# defaults, which must match the optional (`?`) fields on
    the TS side.
-3. **`BridgeHandlers.cs`**: register it in `Create(...)` next to its area:
+3. **`BridgeHandlers.cs`**: register it in the `Register…` method of its area
+   (separate methods because one long chain makes CodeQL hang; keep it that way):
    - With a payload: `.Register<XPayload, TResult>(BridgeMessageTypes.X, (p, ct) => Use<UseCase>().ExecuteAsync(..., ct))`
    - Without one: `.Register(BridgeMessageTypes.X, ct => Use<UseCase>().ExecuteAsync(ct))`
    - When there is no result, wrap the call in `NoValue(...)` and use `Unit?` as the result type.

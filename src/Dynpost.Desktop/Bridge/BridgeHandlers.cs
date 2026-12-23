@@ -28,11 +28,26 @@ namespace Dynpost.Desktop.Bridge;
 /// <summary>Maps each bridge message type to the use case that handles it.</summary>
 internal static class BridgeHandlers
 {
+    // In groups: CodeQL's data-flow analysis never ends on one chain of all these calls (some 145).
     public static BridgeRouter Create(IServiceProvider services, IFileDialogs dialogs, IAppWindow window)
+    {
+        var router = new BridgeRouter();
+        RegisterWorkspace(router, services, dialogs);
+        RegisterRequests(router, services, dialogs);
+        RegisterRuns(router, services);
+        RegisterRequestData(router, services);
+        RegisterFoldersAndEnvironments(router, services);
+        RegisterGit(router, services, dialogs);
+        RegisterApp(router, services, window);
+        return router;
+    }
+
+    /// <summary>Workspaces: opening, searching, importing and exporting.</summary>
+    private static void RegisterWorkspace(BridgeRouter router, IServiceProvider services, IFileDialogs dialogs)
     {
         T Use<T>() where T : notnull => services.GetRequiredService<T>();
 
-        return new BridgeRouter()
+        router
             .Register(BridgeMessageTypes.WorkspacePick, ct => PickWorkspaceAsync(services, dialogs, ct))
             .Register<OpenWorkspacePayload, WorkspaceDto>(BridgeMessageTypes.WorkspaceOpen,
                 (p, ct) => Use<OpenWorkspace>().ExecuteAsync(p.Path, ct))
@@ -59,7 +74,15 @@ internal static class BridgeHandlers
             .Register<ExportWorkspacePayload, ExportResultDto?>(BridgeMessageTypes.WorkspaceExport,
                 (p, ct) => ExportAsync(services, dialogs, p, ct))
             .Register<ImportCollectionPayload, ImportResultDto?>(BridgeMessageTypes.WorkspaceImport,
-                (p, ct) => ImportAsync(services, dialogs, p, ct))
+                (p, ct) => ImportAsync(services, dialogs, p, ct));
+    }
+
+    /// <summary>Requests, their responses and history.</summary>
+    private static void RegisterRequests(BridgeRouter router, IServiceProvider services, IFileDialogs dialogs)
+    {
+        T Use<T>() where T : notnull => services.GetRequiredService<T>();
+
+        router
             .Register<LoadRequestPayload, RequestDto>(BridgeMessageTypes.RequestLoad,
                 (p, ct) => Use<LoadRequest>().ExecuteAsync(p.Path, ct))
             .Register(BridgeMessageTypes.RequestPickFile, _ => PickRequestFileAsync(services, dialogs))
@@ -104,7 +127,15 @@ internal static class BridgeHandlers
             .Register<CancelRequestPayload, bool>(BridgeMessageTypes.RequestCancel,
                 (p, _) => Task.FromResult(Result<bool>.Success(Use<CancelRequest>().Execute(p.Id))))
             .Register<SaveResponseBodyPayload, SavedFileDto?>(BridgeMessageTypes.ResponseSaveBody,
-                (p, ct) => SaveResponseBodyAsync(services, dialogs, p.Id, ct))
+                (p, ct) => SaveResponseBodyAsync(services, dialogs, p.Id, ct));
+    }
+
+    /// <summary>Run plans, load runs and their schedules.</summary>
+    private static void RegisterRuns(BridgeRouter router, IServiceProvider services)
+    {
+        T Use<T>() where T : notnull => services.GetRequiredService<T>();
+
+        router
             .Register(BridgeMessageTypes.RunPlanList,
                 ct => Use<ListRunPlans>().ExecuteAsync(ct))
             .Register<RunPlanPathPayload, RunPlanDocumentDto>(BridgeMessageTypes.RunPlanOpen,
@@ -148,7 +179,15 @@ internal static class BridgeHandlers
             .Register<SetRunSchedulePayload, RunScheduleDto?>(BridgeMessageTypes.RunScheduleSet,
                 (p, ct) => Use<SetRunSchedule>().ExecuteAsync(p.Path, p.Schedule, ct))
             .Register<PreviewRunSchedulePayload, RunSchedulePreviewDto>(BridgeMessageTypes.RunSchedulePreview,
-                (p, _) => Task.FromResult<Result<RunSchedulePreviewDto>>(Use<PreviewRunSchedule>().Execute(p.Schedule)))
+                (p, _) => Task.FromResult<Result<RunSchedulePreviewDto>>(Use<PreviewRunSchedule>().Execute(p.Schedule)));
+    }
+
+    /// <summary>What sending uses and keeps: cookies, certificates, captured values and OAuth 2 tokens.</summary>
+    private static void RegisterRequestData(BridgeRouter router, IServiceProvider services)
+    {
+        T Use<T>() where T : notnull => services.GetRequiredService<T>();
+
+        router
             .Register<CookieJarPayload, IReadOnlyList<CookieDto>>(BridgeMessageTypes.CookieList,
                 (p, ct) => Use<ListCookies>().ExecuteAsync(p.Environment, ct))
             .Register<DeleteCookiePayload, IReadOnlyList<CookieDto>>(BridgeMessageTypes.CookieDelete,
@@ -170,7 +209,15 @@ internal static class BridgeHandlers
             .Register<OAuth2TokenPayload, Unit?>(BridgeMessageTypes.OAuth2TokenClear,
                 async (p, ct) => NoValue(await Use<ClearOAuth2Token>().ExecuteAsync(p.Auth, ct)))
             .Register(BridgeMessageTypes.OAuth2SignInCancel,
-                _ => Task.FromResult(Result<bool>.Success(Use<CancelOAuth2SignIn>().Execute())))
+                _ => Task.FromResult(Result<bool>.Success(Use<CancelOAuth2SignIn>().Execute())));
+    }
+
+    /// <summary>Collection folders, sharing, environments and global variables.</summary>
+    private static void RegisterFoldersAndEnvironments(BridgeRouter router, IServiceProvider services)
+    {
+        T Use<T>() where T : notnull => services.GetRequiredService<T>();
+
+        router
             .Register<CreateFolderPayload, FolderDto>(BridgeMessageTypes.FolderCreate,
                 (p, _) => Task.FromResult(Use<CreateFolder>().Execute(p.Parent, p.Name)))
             .Register<RenameFolderPayload, FolderDto>(BridgeMessageTypes.FolderRename,
@@ -208,7 +255,15 @@ internal static class BridgeHandlers
             .Register<EnvironmentIdPayload, Unit?>(BridgeMessageTypes.EnvironmentDelete,
                 async (p, ct) => NoValue(await Use<DeleteEnvironment>().ExecuteAsync(p.Id, ct)))
             .Register<SelectEnvironmentPayload, Unit?>(BridgeMessageTypes.EnvironmentSelect,
-                async (p, ct) => NoValue(await Use<SelectEnvironment>().ExecuteAsync(p.Id, ct)))
+                async (p, ct) => NoValue(await Use<SelectEnvironment>().ExecuteAsync(p.Id, ct)));
+    }
+
+    /// <summary>The git repository.</summary>
+    private static void RegisterGit(BridgeRouter router, IServiceProvider services, IFileDialogs dialogs)
+    {
+        T Use<T>() where T : notnull => services.GetRequiredService<T>();
+
+        router
             .Register(BridgeMessageTypes.GitStatus,
                 async ct => (await Use<GetGitStatus>().ExecuteAsync(ct)).Map(GitStatusDto.From))
             .Register(BridgeMessageTypes.GitInit,
@@ -283,7 +338,15 @@ internal static class BridgeHandlers
             .Register<GitUpdateRemotePayload, IReadOnlyList<GitRemoteDto>>(BridgeMessageTypes.GitRemoteUpdate,
                 async (p, ct) => (await Use<UpdateRemote>().ExecuteAsync(new UpdateRemoteRequest(p.Name, p.NewName, p.Url), ct)).Map(GitRemoteDto.From))
             .Register<GitRemoteNamePayload, IReadOnlyList<GitRemoteDto>>(BridgeMessageTypes.GitRemoteRemove,
-                async (p, ct) => (await Use<RemoveRemote>().ExecuteAsync(p.Name, ct)).Map(GitRemoteDto.From))
+                async (p, ct) => (await Use<RemoveRemote>().ExecuteAsync(p.Name, ct)).Map(GitRemoteDto.From));
+    }
+
+    /// <summary>The app itself: settings, MCP server, updates and window.</summary>
+    private static void RegisterApp(BridgeRouter router, IServiceProvider services, IAppWindow window)
+    {
+        T Use<T>() where T : notnull => services.GetRequiredService<T>();
+
+        router
             .Register(BridgeMessageTypes.SettingsGet,
                 ct => Use<GetAppSettings>().ExecuteAsync(ct))
             .Register<SetThemePayload, AppSettingsDto>(BridgeMessageTypes.SettingsSetTheme,
