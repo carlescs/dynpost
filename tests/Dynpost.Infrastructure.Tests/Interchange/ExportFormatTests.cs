@@ -152,7 +152,7 @@ public class ExportFormatTests
         var insomniaBody = insomnia["resources"]!.AsArray()
             .Single(r => (string?)r!["_type"] == "request")!["body"]!;
         Assert.Equal("application/json", (string?)insomniaBody["mimeType"]);
-        var insomniaPayload = JsonNode.Parse((string?)insomniaBody["text"]!)!;
+        var insomniaPayload = JsonNode.Parse((string)insomniaBody["text"]!)!;
         Assert.Equal(request.Body.Content, (string?)insomniaPayload["query"]);
         Assert.Equal("""{"id":"{{ _.userId }}"}""", insomniaPayload["variables"]!.ToJsonString());
         var insomniaImported = new CollectionImporter().Parse(insomnia.ToJsonString(), "api.json").Value;
