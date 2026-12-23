@@ -29,6 +29,7 @@ public sealed class WindowBridgeTests : IDisposable
             .AddSingleton(_settings)
             .AddSingleton(_tray)
             .AddTransient<SetTitleBar>()
+            .AddTransient<SetMultipleInstances>()
             .AddTransient<SetTraySettings>()
             .BuildServiceProvider();
         _router = BridgeHandlers.Create(_services, Substitute.For<IFileDialogs>(), _window);
@@ -103,6 +104,16 @@ public sealed class WindowBridgeTests : IDisposable
         Assert.True(response.GetProperty("ok").GetBoolean(), response.ToString());
         Assert.True(response.GetProperty("payload").GetProperty("nativeTitleBar").GetBoolean());
         Assert.True(_saved.NativeTitleBar);
+    }
+
+    [Fact]
+    public async Task SetMultipleInstances_RemembersTheChoice()
+    {
+        var response = await SendAsync("settings.setMultipleInstances", """{ "allowed": true }""");
+
+        Assert.True(response.GetProperty("ok").GetBoolean(), response.ToString());
+        Assert.True(response.GetProperty("payload").GetProperty("multipleInstances").GetBoolean());
+        Assert.True(_saved.MultipleInstances);
     }
 
     [Fact]

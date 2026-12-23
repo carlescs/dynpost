@@ -224,6 +224,7 @@ export class MockBackend {
   private theme: Theme = 'light';
   private activityOrder: string[] = [];
   private nativeTitleBar = false;
+  private multipleInstances = false;
   private tray = { minimizeToTray: false, closeToTray: false };
   /** The MCP server's settings; it never runs in the browser preview. */
   private mcp = { enabled: false, port: 47823, token: null as string | null };
@@ -405,6 +406,7 @@ export class MockBackend {
       activityOrder: [...this.activityOrder],
       nativeTitleBar: this.nativeTitleBar,
       tray: { ...this.tray },
+      multipleInstances: this.multipleInstances,
     });
     if (request.type === 'settings.get') return ok(settings());
     if (request.type === 'settings.setTheme') {
@@ -498,6 +500,10 @@ export class MockBackend {
     }
     if (request.type === 'settings.setTitleBar') {
       this.nativeTitleBar = payload?.['native'] === true;
+      return ok(settings());
+    }
+    if (request.type === 'settings.setMultipleInstances') {
+      this.multipleInstances = payload?.['allowed'] === true;
       return ok(settings());
     }
     // The browser preview has no file system: any folder will do, and a clone opens the sample.

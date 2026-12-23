@@ -762,6 +762,15 @@ To use the operating system's title bar instead, turn on **System title bar**
 on the settings page (**General**); the change applies the next time Dynpost starts. It is
 kept in your user settings.
 
+### One instance at a time
+
+Starting Dynpost while it is already running shows the window that is open (also
+from the system tray) instead of opening a second one. To run several at once, for
+example with a different workspace in each, turn on **Allow multiple instances**
+on the settings page (**General**); it applies from the next time you start
+Dynpost and is kept in your user settings. If the running Dynpost doesn't answer
+within a few seconds, a new window opens anyway.
+
 ### Running in the system tray
 
 Dynpost can keep running in the background with its window hidden, so requests

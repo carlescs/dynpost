@@ -67,6 +67,32 @@
           }
         </span>
       </button>
+      <button
+        type="button"
+        class="flex items-start gap-3 text-left"
+        role="switch"
+        name="multipleInstances"
+        [attr.aria-checked]="frame.multipleInstances()"
+        (click)="frame.setMultipleInstances(!frame.multipleInstances())"
+      >
+        <span
+          class="relative mt-0.5 h-4 w-7 shrink-0 rounded-full transition-colors"
+          [class]="frame.multipleInstances() ? 'bg-sky-600' : 'bg-slate-300'"
+          aria-hidden="true"
+        >
+          <span
+            class="absolute top-0.5 left-0.5 size-3 rounded-full bg-[#fff] shadow transition-transform"
+            [class.translate-x-3]="frame.multipleInstances()"
+          ></span>
+        </span>
+        <span class="flex min-w-0 flex-1 flex-col">
+          <span>Allow multiple instances</span>
+          <span class="text-xs text-slate-500"
+            >Starting Dynpost while it is running opens another window instead of showing the one
+            already open.</span
+          >
+        </span>
+      </button>
       @if (frame.trayAvailable()) {
         <button
           type="button"

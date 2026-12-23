@@ -554,6 +554,9 @@ internal static class BridgeMessageTypes
     /// <summary>Uses the system's title bar or the app's own from the next start. Payload: <see cref="SetTitleBarPayload"/>. Result: settings.</summary>
     public const string SettingsSetTitleBar = "settings.setTitleBar";
 
+    /// <summary>Lets several instances of the app run at once, or only one, from the next start. Payload: <see cref="SetMultipleInstancesPayload"/>. Result: settings.</summary>
+    public const string SettingsSetMultipleInstances = "settings.setMultipleInstances";
+
     /// <summary>
     /// Shows or removes the tray icon and whether minimizing or closing the window hides it there,
     /// at once. Payload: <see cref="Dynpost.Application.Settings.TraySettings"/>. Result: settings.
@@ -705,6 +708,8 @@ internal sealed record SetThemePayload(string Theme);
 internal sealed record SetActivityOrderPayload(IReadOnlyList<string>? Order);
 
 internal sealed record SetTitleBarPayload(bool Native);
+
+internal sealed record SetMultipleInstancesPayload(bool Allowed);
 
 /// <param name="Edge">The edge or corner: <c>top</c>, <c>bottom</c>, <c>left</c>, <c>right</c>, <c>topLeft</c>, <c>topRight</c>, <c>bottomLeft</c> or <c>bottomRight</c>.</param>
 internal sealed record WindowResizePayload(string Edge);
