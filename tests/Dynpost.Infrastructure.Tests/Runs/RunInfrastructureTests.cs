@@ -126,20 +126,6 @@ public sealed class RunInfrastructureTests : IDisposable
         Assert.Empty(result.Value.Validate());
     }
 
-    [Theory]
-    [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nbodies:\n  a.yaml: perf\n", "bodies.a.yaml")]
-    [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nbodies:\n  a.yaml: {folder: ../x}\n", "bodies.a.yaml.folder")]
-    [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nbodies:\n  a.yaml: {folder: x, pattern: a/*.json}\n", "bodies.a.yaml.pattern")]
-    [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nbodies:\n  a.yaml: {folder: x, mode: shuffle}\n", "bodies.a.yaml.mode")]
-    [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nbodies:\n  a.yaml: {folder: x, onEof: never}\n", "bodies.a.yaml.onEof")]
-    public void Parse_ReportsBodyFolderProblems(string yaml, string expected)
-    {
-        var result = new YamlRunPlanFormat().Parse(yaml);
-
-        Assert.False(result.IsSuccess);
-        Assert.Contains(expected, result.Error!.Message);
-    }
-
     [Fact]
     public async Task BodyReader_ReadsMatchingFilesInOrdinalOrder()
     {
@@ -229,6 +215,11 @@ public sealed class RunInfrastructureTests : IDisposable
     [InlineData("name: x\nrequests: [a.yaml]\nenvironmentWeights: {environments/dev.yaml: lots}\nload: {threads: 1, iterations: 1}\n", "environmentWeights.environments/dev.yaml")]
     [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1, maxRps: Infinity}\n", "load.maxRps")]
     [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nthresholds: {throughput: NaN}\n", "thresholds.throughput")]
+    [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nbodies:\n  a.yaml: perf\n", "bodies.a.yaml")]
+    [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nbodies:\n  a.yaml: {folder: ../x}\n", "bodies.a.yaml.folder")]
+    [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nbodies:\n  a.yaml: {folder: x, pattern: a/*.json}\n", "bodies.a.yaml.pattern")]
+    [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nbodies:\n  a.yaml: {folder: x, mode: shuffle}\n", "bodies.a.yaml.mode")]
+    [InlineData("name: x\nrequests: [a.yaml]\nload: {threads: 1, iterations: 1}\nbodies:\n  a.yaml: {folder: x, onEof: never}\n", "bodies.a.yaml.onEof")]
     public void Parse_ReportsProblems(string yaml, string expected)
     {
         var result = new YamlRunPlanFormat().Parse(yaml);

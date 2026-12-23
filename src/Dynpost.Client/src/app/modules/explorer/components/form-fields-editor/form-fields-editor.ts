@@ -63,7 +63,7 @@ export class FormFieldsEditor {
   readonly fieldsChange = output<FormField[]>();
   /** A file dialog or lookup failed. */
   readonly failed = output<string>();
-  readonly submit = output<void>();
+  readonly submitted = output<void>();
 
   private readonly bridge = inject(Bridge);
 

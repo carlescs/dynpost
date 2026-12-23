@@ -85,9 +85,12 @@ internal sealed class CocoaChrome : WindowChrome
 
         var app = Send(Class("NSApplication"), Sel("sharedApplication"));
         var windows = Send(app, Sel("windows"));
-        return windows != IntPtr.Zero && SendULong(windows, Sel("count")) > 0
-            ? _window = SendIndex(windows, Sel("objectAtIndex:"), 0)
-            : IntPtr.Zero;
+        if (windows != IntPtr.Zero && SendULong(windows, Sel("count")) > 0)
+        {
+            _window = SendIndex(windows, Sel("objectAtIndex:"), 0);
+        }
+
+        return _window;
     }
 
     private static IntPtr Class(string name) => objc_getClass(name);

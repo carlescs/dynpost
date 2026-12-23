@@ -1,6 +1,6 @@
 import { renderMarkdown } from './markdown';
 
-describe('renderMarkdown', async () => {
+describe('renderMarkdown', () => {
   it('renders GitHub-flavored Markdown', async () => {
     const html = await renderMarkdown(
       '# Title\n\n- **bold** item\n\n| a | b |\n|---|---|\n| 1 | 2 |',

@@ -52,7 +52,15 @@ internal sealed class GtkChrome : WindowChrome
         }
     }
 
-    private IntPtr FindWindow() => _window != IntPtr.Zero ? _window : _window = GtkWindows.FindMain();
+    private IntPtr FindWindow()
+    {
+        if (_window == IntPtr.Zero)
+        {
+            _window = GtkWindows.FindMain();
+        }
+
+        return _window;
+    }
 
     /// <summary>
     /// Where the pointer is, while its primary button is still down; <see langword="null"/> once it

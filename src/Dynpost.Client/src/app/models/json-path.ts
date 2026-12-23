@@ -83,63 +83,72 @@ function apply(segment: Segment, node: JsonValue, out: JsonValue[]): void {
   switch (segment.kind) {
     case 'child':
       for (const name of segment.names) {
-        if (Array.isArray(node)) {
-          if (typeof name !== 'number') continue;
-          const index = name < 0 ? node.length + name : name;
-          if (index >= 0 && index < node.length) out.push(node[index]);
-        } else if (typeof name === 'string' && Object.hasOwn(node, name)) {
-          out.push(node[name]);
-        }
+        const child = childOf(node, name);
+        if (child !== undefined) out.push(child);
       }
       break;
     case 'wildcard':
-      out.push(...(Array.isArray(node) ? node : Object.values(node)));
+      out.push(...Object.values(node));
       break;
-    case 'slice': {
-      if (!Array.isArray(node)) return;
-      const length = node.length;
-      const norm = (i: number) => (i < 0 ? Math.max(length + i, 0) : Math.min(i, length));
-      const start = segment.start === null ? 0 : norm(segment.start);
-      const end = segment.end === null ? length : norm(segment.end);
-      for (let i = start; i < end; i += segment.step) out.push(node[i]);
+    case 'slice':
+      if (Array.isArray(node)) out.push(...slice(node, segment));
       break;
-    }
     case 'filter':
-      for (const child of Array.isArray(node) ? node : Object.values(node)) {
-        if (matches(segment.filter, child)) out.push(child);
-      }
+      out.push(...Object.values(node).filter((child) => matches(segment.filter, child)));
       break;
   }
 }
 
+/** The child `name` selects: an index of an array (negative from the end) or a key of an object. */
+function childOf(
+  node: JsonValue[] | { [key: string]: JsonValue },
+  name: string | number,
+): JsonValue | undefined {
+  if (Array.isArray(node)) return typeof name === 'number' ? node.at(name) : undefined;
+  return typeof name === 'string' && Object.hasOwn(node, name) ? node[name] : undefined;
+}
+
+function slice(
+  node: JsonValue[],
+  { start, end, step }: Extract<Segment, { kind: 'slice' }>,
+): JsonValue[] {
+  return node.slice(start ?? 0, end ?? node.length).filter((_, i) => i % step === 0);
+}
+
 function matches(filter: Filter, node: JsonValue): boolean {
-  let value: JsonValue | undefined = node;
-  for (const name of filter.path) {
-    if (value === null || typeof value !== 'object') return false;
-    if (Array.isArray(value)) value = typeof name === 'number' ? value[name] : undefined;
-    else value = typeof name === 'string' && Object.hasOwn(value, name) ? value[name] : undefined;
-    if (value === undefined) return false;
-  }
+  const value = valueAt(node, filter.path);
+  if (value === undefined) return false;
   if (filter.op === 'exists') return true;
   const other = filter.value;
-  switch (filter.op) {
-    case '==':
-      return value === other;
-    case '!=':
-      return value !== other;
-    default: {
-      if (typeof value !== typeof other || (typeof value !== 'number' && typeof value !== 'string'))
-        return false;
-      const a = value as number | string;
-      const b = other as number | string;
-      return filter.op === '<'
-        ? a < b
-        : filter.op === '<='
-          ? a <= b
-          : filter.op === '>'
-            ? a > b
-            : a >= b;
-    }
+  if (filter.op === '==') return value === other;
+  if (filter.op === '!=') return value !== other;
+  if (typeof value === 'number' && typeof other === 'number') {
+    return inOrder(filter.op, value, other);
+  }
+  return typeof value === 'string' && typeof other === 'string' && inOrder(filter.op, value, other);
+}
+
+function valueAt(node: JsonValue, path: (string | number)[]): JsonValue | undefined {
+  let value: JsonValue | undefined = node;
+  for (const name of path) {
+    if (value === undefined || value === null || typeof value !== 'object') return undefined;
+    // Unlike a path's own `[-1]`, a filter's negative index selects nothing.
+    if (Array.isArray(value) && Number(name) < 0) return undefined;
+    value = childOf(value, name);
+  }
+  return value;
+}
+
+function inOrder<T extends number | string>(op: '<' | '<=' | '>' | '>=', a: T, b: T): boolean {
+  switch (op) {
+    case '<':
+      return a < b;
+    case '<=':
+      return a <= b;
+    case '>':
+      return a > b;
+    case '>=':
+      return a >= b;
   }
 }
 
@@ -148,39 +157,29 @@ function parse(path: string): Segment[] {
   const segments: Segment[] = [];
   let i = 1;
   while (i < path.length) {
-    let recursive = false;
-    if (path.startsWith('..', i)) {
-      recursive = true;
-      i += 2;
-      if (path[i] !== '[') {
-        const name = readName(path, i);
-        i += name.length;
-        segments.push(
-          name === '*'
-            ? { kind: 'wildcard', recursive }
-            : { kind: 'child', names: [name], recursive },
-        );
-        continue;
-      }
-    } else if (path[i] === '.') {
-      i++;
-      const name = readName(path, i);
-      if (!name) throw new Error(`Expected a name after '.' at ${i}.`);
-      i += name.length;
-      segments.push(
-        name === '*'
-          ? { kind: 'wildcard', recursive }
-          : { kind: 'child', names: [name], recursive },
-      );
-      continue;
-    }
-    if (path[i] !== '[') throw new Error(`Unexpected '${path[i]}' at ${i}.`);
-    const close = findClose(path, i);
-    const inner = path.slice(i + 1, close).trim();
-    i = close + 1;
-    segments.push(parseBracket(inner, recursive));
+    const { segment, next } = readSegment(path, i);
+    segments.push(segment);
+    i = next;
   }
   return segments;
+}
+
+/** The segment (`.name`, `..name`, `[…]` or `..[…]`) at `at`, and where the next one starts. */
+function readSegment(path: string, at: number): { segment: Segment; next: number } {
+  const recursive = path.startsWith('..', at);
+  const dotted = !recursive && path[at] === '.';
+  const start = recursive ? at + 2 : at + Number(dotted);
+  if (path[start] === '[' && !dotted) {
+    const close = findClose(path, start);
+    const segment = parseBracket(path.slice(start + 1, close).trim(), recursive);
+    return { segment, next: close + 1 };
+  }
+  if (!recursive && !dotted) throw new Error(`Unexpected '${path[start]}' at ${start}.`);
+  const name = readName(path, start);
+  if (dotted && !name) throw new Error(`Expected a name after '.' at ${start}.`);
+  const segment: Segment =
+    name === '*' ? { kind: 'wildcard', recursive } : { kind: 'child', names: [name], recursive };
+  return { segment, next: start + name.length };
 }
 
 function readName(path: string, start: number): string {
@@ -189,21 +188,28 @@ function readName(path: string, start: number): string {
 }
 
 function findClose(path: string, open: number): number {
-  let quote: string | null = null;
   let depth = 0;
-  for (let i = open; i < path.length; i++) {
+  let i = open;
+  while (i < path.length) {
     const c = path[i];
-    if (quote) {
-      if (c === '\\') i++;
-      else if (c === quote) quote = null;
-    } else if (c === "'" || c === '"') quote = c;
-    else if (c === '[' || c === '(') depth++;
-    else if (c === ']' || c === ')') {
-      depth--;
-      if (depth === 0 && c === ']') return i;
+    if (c === "'" || c === '"') {
+      i = quoteEnd(path, i);
+      continue;
     }
+    if (c === '[' || c === '(') depth++;
+    else if (c === ']' || c === ')') depth--;
+    if (depth === 0 && c === ']') return i;
+    i++;
   }
   throw new Error(`A '[' at ${open} isn't closed.`);
+}
+
+/** Where the quoted text that starts at `start` ends: past its closing quote, or past the text. */
+function quoteEnd(text: string, start: number): number {
+  const quote = text[start];
+  let i = start + 1;
+  while (i < text.length && text[i] !== quote) i += text[i] === '\\' ? 2 : 1;
+  return i + 1;
 }
 
 function parseBracket(inner: string, recursive: boolean): Segment {
@@ -235,9 +241,10 @@ function parseFilter(text: string): Filter {
       text,
     );
   if (!match) throw new Error(`'${text}' is not a supported filter, such as ?(@.price < 10).`);
-  const path = [...match[1].matchAll(/\.([^.[\]]+)|\[([^\]]+)\]/g)].map((m) =>
-    m[1] !== undefined ? m[1] : /^-?\d+$/.test(m[2]) ? Number(m[2]) : unquote(m[2].trim()),
-  );
+  const path = [...match[1].matchAll(/\.([^.[\]]+)|\[([^\]]+)\]/g)].map((m) => {
+    if (m[1] !== undefined) return m[1];
+    return /^-?\d+$/.test(m[2]) ? Number(m[2]) : unquote(m[2].trim());
+  });
   if (!match[2]) return { path, op: 'exists' };
   const raw = match[3].trim();
   let value: JsonValue;
@@ -252,25 +259,23 @@ function parseFilter(text: string): Filter {
   return { path, op: match[2] as Filter['op'], value };
 }
 
+/** Splits at the commas outside quotes. */
 function splitTopLevel(text: string): string[] {
   const parts: string[] = [];
-  let quote: string | null = null;
-  let current = '';
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quote) {
-      current += c;
-      if (c === '\\') current += text[++i] ?? '';
-      else if (c === quote) quote = null;
-    } else if (c === "'" || c === '"') {
-      quote = c;
-      current += c;
-    } else if (c === ',') {
-      parts.push(current);
-      current = '';
-    } else current += c;
+  let from = 0;
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "'" || text[i] === '"') {
+      i = quoteEnd(text, i);
+      continue;
+    }
+    if (text[i] === ',') {
+      parts.push(text.slice(from, i));
+      from = i + 1;
+    }
+    i++;
   }
-  parts.push(current);
+  parts.push(text.slice(from));
   return parts;
 }
 
@@ -278,79 +283,122 @@ function unquote(text: string): string {
   return text.slice(1, -1).replace(/\\(.)/g, '$1');
 }
 
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/** A token of a JSON text: a punctuation mark, a string, or a number or keyword. */
+interface Token {
+  kind: 'mark' | 'string' | 'literal';
+  text: string;
+  start: number;
+  end: number;
+  /** Whether a `:` follows, so a string may be a key. */
+  beforeColon: boolean;
+}
+
+function* scanTokens(text: string): Generator<Token> {
+  let start = skipSpace(text, 0);
+  while (start < text.length) {
+    const kind = tokenKind(text[start]);
+    const end = tokenEnd(text, start, kind);
+    const next = skipSpace(text, end);
+    yield {
+      kind,
+      text: text.slice(start, end),
+      start,
+      // The space after a string belongs to it.
+      end: kind === 'string' ? next : end,
+      beforeColon: text[next] === ':',
+    };
+    start = next;
+  }
+}
+
+function tokenKind(first: string): Token['kind'] {
+  if (first === '"') return 'string';
+  return '{}[],:'.includes(first) ? 'mark' : 'literal';
+}
+
+function tokenEnd(text: string, start: number, kind: Token['kind']): number {
+  if (kind === 'mark') return start + 1;
+  if (kind === 'string') return quoteEnd(text, start);
+  let i = start;
+  while (i < text.length && !/[\s,\]}]/.test(text[i])) i++;
+  return i;
+}
+
+function skipSpace(text: string, start: number): number {
+  let i = start;
+  while (i < text.length && /\s/.test(text[i])) i++;
+  return i;
+}
+
+/** Whether `offset` is in the token; a brace or bracket also takes the space before it. */
+function covers({ kind, text, start, end }: Token, offset: number): boolean {
+  if (kind === 'mark') return offset <= start && text !== ',' && text !== ':';
+  return offset >= start && (kind === 'string' ? offset < end : offset <= end);
+}
+
+/** The objects and arrays a scan of a JSON text is inside of, and where in each. */
+class JsonPosition {
+  private readonly stack: { array: boolean; index: number; key: string | null }[] = [];
+  private lastKey: string | null = null;
+
+  get atTop(): boolean {
+    return this.stack.length === 0;
+  }
+
+  path(): string {
+    return (
+      '$' +
+      this.stack
+        .map(({ array, index, key }) => {
+          if (array) return `[${index}]`;
+          if (key === null) return '';
+          return IDENTIFIER.test(key) ? `.${key}` : `['${escapeName(key, "'")}']`;
+        })
+        .join('')
+    );
+  }
+
+  /** Reads a string, which may be a key of the object; `false` when it isn't valid. */
+  readString(token: Token): boolean {
+    let value: string;
+    try {
+      value = JSON.parse(token.text);
+    } catch {
+      return false;
+    }
+    const top = this.stack.at(-1);
+    if (token.beforeColon && top && !top.array) {
+      top.key = value;
+      this.lastKey = value;
+    }
+    return true;
+  }
+
+  readMark(mark: string): void {
+    const top = this.stack.at(-1);
+    if (mark === '{' || mark === '[') this.stack.push({ array: mark === '[', index: 0, key: null });
+    else if (mark === '}' || mark === ']') this.stack.pop();
+    else if (top && mark === ':') top.key = this.lastKey;
+    else if (top?.array) top.index++;
+    else if (top) top.key = null;
+  }
+}
+
 /**
  * The JSONPath of the value at `offset` in the JSON `text` (a key or a value), such as
  * `$.items[2].id`; `$` at the top, `null` when the text isn't JSON up to there.
  */
 export function jsonPathAt(text: string, offset: number): string | null {
-  type Frame = { array: boolean; index: number; key: string | null };
-  const stack: Frame[] = [];
-  let pendingKey: string | null = null;
-  let i = 0;
-  const skip = () => {
-    while (i < text.length && /\s/.test(text[i])) i++;
-  };
-  const path = () =>
-    '$' +
-    stack
-      .map((f) =>
-        f.array
-          ? `[${f.index}]`
-          : f.key === null
-            ? ''
-            : /^[A-Za-z_$][\w$]*$/.test(f.key)
-              ? `.${f.key}`
-              : `['${f.key.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}']`,
-      )
-      .join('');
-  while (i < text.length) {
-    skip();
-    if (i >= text.length) break;
-    const c = text[i];
-    const top = stack.at(-1);
-    if (c === '{' || c === '[') {
-      if (i >= offset) return path();
-      stack.push({ array: c === '[', index: 0, key: null });
-      i++;
-    } else if (c === '}' || c === ']') {
-      if (i >= offset) return path();
-      stack.pop();
-      i++;
-    } else if (c === ',') {
-      if (top?.array) top.index++;
-      else if (top) top.key = null;
-      i++;
-    } else if (c === ':') {
-      if (top) top.key = pendingKey;
-      i++;
-    } else if (c === '"') {
-      const start = i;
-      i++;
-      while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
-      i++;
-      let raw: string;
-      try {
-        raw = JSON.parse(text.slice(start, i));
-      } catch {
-        return null;
-      }
-      skip();
-      const isKey = !!top && !top.array && text[i] === ':';
-      if (isKey) {
-        pendingKey = raw;
-        if (offset >= start && offset < i) {
-          top.key = raw;
-          return path();
-        }
-      } else if (offset >= start && offset < i) return path();
-    } else {
-      const start = i;
-      while (i < text.length && !/[\s,\]}]/.test(text[i])) i++;
-      if (offset >= start && offset <= i) return path();
-    }
-    if (i > offset && stack.length === 0) return '$';
+  const position = new JsonPosition();
+  for (const token of scanTokens(text)) {
+    if (token.kind === 'string' && !position.readString(token)) return null;
+    if (covers(token, offset)) return position.path();
+    if (token.kind === 'mark') position.readMark(token.text);
+    if (position.atTop && token.end > offset) return '$';
   }
-  return stack.length === 0 ? '$' : null;
+  return position.atTop ? '$' : null;
 }
 
 /** A suggestion for the JSONPath being typed: what the list shows and the path it completes to. */
@@ -361,8 +409,6 @@ export interface JsonPathCompletion {
   /** Whether `label` is a key (otherwise an array selector such as `[*]`). */
   kind: 'key' | 'index';
 }
-
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
 /**
  * Suggestions for the JSONPath `text` (what is before the caret) typed against `value`: the keys of
@@ -381,43 +427,44 @@ export function jsonPathCompletions(
   if (!result.ok || !base.startsWith('$')) return [];
   const nodes = sep === '..' ? result.matches.flatMap(descendants) : result.matches;
 
-  const keys = new Set<string>();
-  let arrays = false;
-  let maxLength = 0;
-  for (const node of nodes) {
-    if (Array.isArray(node)) {
-      arrays = true;
-      maxLength = Math.max(maxLength, node.length);
-    } else if (node !== null && typeof node === 'object') {
-      for (const key of Object.keys(node)) keys.add(key);
-    }
-  }
-
-  const needle = partial.toLowerCase();
-  const ranked = [...keys]
-    .map((key) => ({ key, at: key.toLowerCase().indexOf(needle) }))
-    .filter((k) => k.at >= 0)
-    .sort((a, b) => Number(a.at !== 0) - Number(b.at !== 0));
-  const dots = sep === '..' ? '..' : '.';
-  const completions: JsonPathCompletion[] = ranked.map(({ key }) => ({
+  const arrays = nodes.filter((node) => Array.isArray(node));
+  const completions = matchingKeys(nodes, partial).map((key): JsonPathCompletion => ({
     label: key,
     kind: 'key',
-    text:
-      sep === '['
-        ? `${base}[${quote ?? "'"}${escapeName(key, quote ?? "'")}${quote ?? "'"}]`
-        : IDENTIFIER.test(key)
-          ? `${base}${dots}${key}`
-          : `${base}${sep === '..' ? '..' : ''}['${escapeName(key, "'")}']`,
+    text: base + keySelector(key, sep, quote ?? "'"),
   }));
-  if (arrays && quote === null && (partial === '' || partial === '*')) {
-    const prefix = sep === '..' ? `${base}..` : base;
-    completions.unshift({ label: '[*]', kind: 'index', text: `${prefix}[*]` });
-    if (sep !== '..') {
-      for (let i = 0; i < Math.min(maxLength, 3); i++)
-        completions.push({ label: `[${i}]`, kind: 'index', text: `${base}[${i}]` });
+  if (arrays.length && quote === null && (partial === '' || partial === '*')) {
+    const recursive = sep === '..';
+    const wildcard = `${base}${recursive ? '..' : ''}[*]`;
+    completions.unshift({ label: '[*]', kind: 'index', text: wildcard });
+    const longest = arrays.reduce((length, node) => Math.max(length, node.length), 0);
+    for (let i = 0; !recursive && i < Math.min(longest, 3); i++) {
+      completions.push({ label: `[${i}]`, kind: 'index', text: `${base}[${i}]` });
     }
   }
   return completions.filter((c) => c.text !== text).slice(0, limit);
+}
+
+/** The keys of the objects in `nodes` that contain `partial`, those that start with it first. */
+function matchingKeys(nodes: JsonValue[], partial: string): string[] {
+  const keys = new Set<string>();
+  for (const node of nodes) {
+    if (node === null || typeof node !== 'object' || Array.isArray(node)) continue;
+    for (const key of Object.keys(node)) keys.add(key);
+  }
+  const needle = partial.toLowerCase();
+  return [...keys]
+    .map((key) => ({ key, at: key.toLowerCase().indexOf(needle) }))
+    .filter((k) => k.at >= 0)
+    .sort((a, b) => Number(a.at !== 0) - Number(b.at !== 0))
+    .map((k) => k.key);
+}
+
+/** How a path goes on to select `key` after the separator `sep`. */
+function keySelector(key: string, sep: '.' | '..' | '[', quote: string): string {
+  if (sep === '[') return `[${quote}${escapeName(key, quote)}${quote}]`;
+  if (IDENTIFIER.test(key)) return `${sep}${key}`;
+  return `${sep === '..' ? '..' : ''}['${escapeName(key, "'")}']`;
 }
 
 /** Splits the typed path into the part already complete and the name being typed after it. */
@@ -442,5 +489,5 @@ function splitPartial(
 }
 
 function escapeName(name: string, quote: string): string {
-  return name.replace(/\\/g, '\\\\').replaceAll(quote, `\\${quote}`);
+  return name.replaceAll('\\', '\\\\').replaceAll(quote, `\\${quote}`);
 }

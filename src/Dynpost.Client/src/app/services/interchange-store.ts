@@ -166,14 +166,13 @@ export class InterchangeStore {
         shell: this.curlShell(),
       });
       if (!(await copyText(command))) throw new Error('Could not copy to the clipboard.');
-      this.notice.set({
-        message: options.resolve
-          ? options.includeSecrets
-            ? 'Copied the request as a cURL command, with its secret values.'
-            : 'Copied the request as a cURL command (secret values and credentials are masked).'
-          : 'Copied the request as a cURL command, with its {{variables}} as written.',
-        warnings: [],
-      });
+      let message = 'Copied the request as a cURL command, with its {{variables}} as written.';
+      if (options.resolve) {
+        message = options.includeSecrets
+          ? 'Copied the request as a cURL command, with its secret values.'
+          : 'Copied the request as a cURL command (secret values and credentials are masked).';
+      }
+      this.notice.set({ message, warnings: [] });
       return true;
     } catch (error) {
       this.report(error);

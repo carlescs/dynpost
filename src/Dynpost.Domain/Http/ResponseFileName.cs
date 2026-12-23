@@ -171,7 +171,8 @@ public static class ResponseFileName
         }
 
         var builder = new StringBuilder();
-        for (var i = 1; i < value.Length - 1; i++)
+        var i = 1;
+        while (i < value.Length - 1)
         {
             if (value[i] == '\\' && i + 1 < value.Length - 1)
             {
@@ -179,6 +180,7 @@ public static class ResponseFileName
             }
 
             builder.Append(value[i]);
+            i++;
         }
 
         return builder.ToString();
@@ -200,16 +202,18 @@ public static class ResponseFileName
                 : Encoding.UTF8;
             var bytes = new List<byte>();
             var text = parts[2];
-            for (var i = 0; i < text.Length; i++)
+            var i = 0;
+            while (i < text.Length)
             {
                 if (text[i] == '%' && i + 2 < text.Length)
                 {
                     bytes.Add(Convert.ToByte(text.Substring(i + 1, 2), 16));
-                    i += 2;
+                    i += 3;
                 }
                 else
                 {
                     bytes.AddRange(Encoding.UTF8.GetBytes(text[i].ToString()));
+                    i++;
                 }
             }
 

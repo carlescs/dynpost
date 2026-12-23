@@ -17,13 +17,13 @@ public sealed class HttpClientSenderTests
     /// <summary>Records the request it receives and answers with a fixed response.</summary>
     private sealed class RecordingHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
-        public HttpRequestMessage? Request { get; private set; }
+        public HttpRequestMessage? LastRequest { get; private set; }
 
         public string? Body { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Request = request;
+            LastRequest = request;
             Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             return await respond(request, cancellationToken);
         }
@@ -49,11 +49,11 @@ public sealed class HttpClientSenderTests
 
         await sender.SendAsync(Request(headers: [KeyValuePair.Create("Accept", "application/json"), KeyValuePair.Create("X-Trace", "1")]));
 
-        Assert.Equal(HttpMethod.Get, handler.Request!.Method);
-        Assert.Equal(Url, handler.Request.RequestUri);
-        Assert.Equal("application/json", handler.Request.Headers.Accept.Single().MediaType);
-        Assert.Equal(["1"], handler.Request.Headers.GetValues("X-Trace"));
-        Assert.Equal([HttpClientSender.DefaultUserAgent], handler.Request.Headers.GetValues("User-Agent"));
+        Assert.Equal(HttpMethod.Get, handler.LastRequest!.Method);
+        Assert.Equal(Url, handler.LastRequest.RequestUri);
+        Assert.Equal("application/json", handler.LastRequest.Headers.Accept.Single().MediaType);
+        Assert.Equal(["1"], handler.LastRequest.Headers.GetValues("X-Trace"));
+        Assert.Equal([HttpClientSender.DefaultUserAgent], handler.LastRequest.Headers.GetValues("User-Agent"));
         Assert.Null(handler.Body);
     }
 
@@ -65,7 +65,7 @@ public sealed class HttpClientSenderTests
 
         await sender.SendAsync(Request(headers: [KeyValuePair.Create("user-agent", "curl/8")]));
 
-        Assert.Equal(["curl/8"], handler.Request!.Headers.GetValues("User-Agent"));
+        Assert.Equal(["curl/8"], handler.LastRequest!.Headers.GetValues("User-Agent"));
     }
 
     [Fact]
@@ -76,10 +76,10 @@ public sealed class HttpClientSenderTests
 
         await sender.SendAsync(Request("POST", body: new TextBody("""{"a":1}""", "application/json")));
         Assert.Equal("""{"a":1}""", handler.Body);
-        Assert.Equal("application/json", handler.Request!.Content!.Headers.ContentType!.MediaType);
+        Assert.Equal("application/json", handler.LastRequest!.Content!.Headers.ContentType!.MediaType);
 
         await sender.SendAsync(Request("POST", [KeyValuePair.Create("Content-Type", "application/vnd.api+json")], new TextBody("{}", "application/json")));
-        Assert.Equal(["application/vnd.api+json"], handler.Request!.Content!.Headers.GetValues("Content-Type"));
+        Assert.Equal(["application/vnd.api+json"], handler.LastRequest!.Content!.Headers.GetValues("Content-Type"));
     }
 
     [Fact]
@@ -90,7 +90,7 @@ public sealed class HttpClientSenderTests
 
         await sender.SendAsync(Request("POST", [KeyValuePair.Create("Content-Type", "text/plain")], new MultipartBody([new MultipartField("name", "Ada")])));
 
-        Assert.Equal("multipart/form-data", handler.Request!.Content!.Headers.ContentType!.MediaType);
+        Assert.Equal("multipart/form-data", handler.LastRequest!.Content!.Headers.ContentType!.MediaType);
         Assert.Contains("name=name", handler.Body);
         Assert.Contains("Ada", handler.Body);
     }
@@ -108,7 +108,7 @@ public sealed class HttpClientSenderTests
             var binary = await sender.SendAsync(Request("POST", body: new BinaryBody(path)));
             Assert.True(binary.IsSuccess, binary.Error?.Message);
             Assert.Equal("AB", handler.Body);
-            Assert.Equal("application/octet-stream", handler.Request!.Content!.Headers.ContentType!.MediaType);
+            Assert.Equal("application/octet-stream", handler.LastRequest!.Content!.Headers.ContentType!.MediaType);
             Assert.Equal(2, binary.Value.BytesSent);
 
             var multipart = await sender.SendAsync(Request("POST", body: new MultipartBody([
@@ -117,7 +117,7 @@ public sealed class HttpClientSenderTests
             Assert.Contains("filename=", handler.Body);
             Assert.Contains("Content-Type: image/png", handler.Body);
             Assert.Contains("AB", handler.Body);
-            Assert.Equal(handler.Request!.Content!.Headers.ContentLength, multipart.Value.BytesSent);
+            Assert.Equal(handler.LastRequest!.Content!.Headers.ContentLength, multipart.Value.BytesSent);
             Assert.True(multipart.Value.BytesSent > 2);
         }
         finally

@@ -257,14 +257,13 @@ export class GitStore {
       () => this.signIn.run((signIn) => this.bridge.send('git.fetch', { signIn })),
       (status) => {
         this.status.set(status);
-        this.notice.set({
-          kind: 'info',
-          text: status.upstreamGone
-            ? `The upstream branch ${status.upstream} was deleted on the remote. Publish to create it again.`
-            : status.behind
-              ? `${status.behind} new commit${status.behind === 1 ? '' : 's'} to pull.`
-              : 'No new commits on the remote.',
-        });
+        let text = 'No new commits on the remote.';
+        if (status.upstreamGone) {
+          text = `The upstream branch ${status.upstream} was deleted on the remote. Publish to create it again.`;
+        } else if (status.behind) {
+          text = `${status.behind} new commit${status.behind === 1 ? '' : 's'} to pull.`;
+        }
+        this.notice.set({ kind: 'info', text });
       },
     );
     // A fetch adds and prunes remote-tracking branches, even one that then fails on a remote.

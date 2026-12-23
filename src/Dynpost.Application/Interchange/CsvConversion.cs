@@ -12,7 +12,7 @@ internal static class CsvConversion
     /// </summary>
     public static string? Convert(string text, ImportedDataFile data)
     {
-        var lines = text.TrimStart('﻿').Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').ToList();
+        var lines = text.TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').ToList();
         while (lines.Count > 0 && lines[^1].Length == 0)
         {
             lines.RemoveAt(lines.Count - 1);

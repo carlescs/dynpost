@@ -33,7 +33,9 @@ internal sealed class Win32Tray : TrayIcon
     private TrayMenu? _menu;
     private (Action Clicked, Action Ended)? _balloon;
     // Kept in a field so the delegate Windows calls is never collected.
-    private WndProc? _proc;
+    private readonly WndProc _proc;
+
+    public Win32Tray() => _proc = WindowProc;
 
     public override bool IsShown => _menu is not null;
 
@@ -118,14 +120,13 @@ internal sealed class Win32Tray : TrayIcon
 
     private bool CreateMessageWindow()
     {
-        _proc = WindowProc;
         var instance = GetModuleHandle(null);
         var windowClass = new WndClassEx
         {
             Size = (uint)Marshal.SizeOf<WndClassEx>(),
             WindowProc = Marshal.GetFunctionPointerForDelegate(_proc),
             Instance = instance,
-            ClassName = ClassName,
+            WindowClassName = ClassName,
         };
         // Registering twice fails harmlessly; the window is what matters.
         RegisterClassEx(ref windowClass);
@@ -141,7 +142,7 @@ internal sealed class Win32Tray : TrayIcon
     {
         var data = IconData();
         data.Flags = NifMessage | NifIcon | NifTip;
-        data.CallbackMessage = CallbackMessage;
+        data.CallbackMessageId = CallbackMessage;
         data.Icon = _icon;
         data.Tip = TrayMenu.Tooltip;
         return Shell_NotifyIcon(NimAdd, ref data);
@@ -236,7 +237,7 @@ internal sealed class Win32Tray : TrayIcon
         public IntPtr Cursor;
         public IntPtr Background;
         public string? MenuName;
-        public string ClassName;
+        public string WindowClassName;
         public IntPtr SmallIcon;
     }
 
@@ -247,7 +248,7 @@ internal sealed class Win32Tray : TrayIcon
         public IntPtr Window;
         public uint Id;
         public uint Flags;
-        public uint CallbackMessage;
+        public uint CallbackMessageId;
         public IntPtr Icon;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
         public string Tip;

@@ -39,6 +39,14 @@ const JSON_TOKEN =
 
 type JsonToken = { kind: 'string' | 'literal' | 'variable' | 'punct'; text: string };
 
+function jsonToken(match: RegExpExecArray): JsonToken {
+  const [, string, number, keyword, variable, punct] = match;
+  if (string !== undefined) return { kind: 'string', text: string };
+  if (variable !== undefined) return { kind: 'variable', text: variable };
+  if (punct !== undefined) return { kind: 'punct', text: punct };
+  return { kind: 'literal', text: number ?? keyword };
+}
+
 function jsonTokens(text: string, variables: boolean): JsonToken[] | null {
   const tokens: JsonToken[] = [];
   let index = 0;
@@ -48,63 +56,77 @@ function jsonTokens(text: string, variables: boolean): JsonToken[] | null {
     // Only trailing whitespace may be left when no token matches.
     if (!match) return /^\s*$/.test(text.slice(index)) ? tokens : null;
     index = JSON_TOKEN.lastIndex;
-    const [, string, number, keyword, variable, punct] = match;
-    if (string !== undefined) tokens.push({ kind: 'string', text: string });
-    else if (number !== undefined || keyword !== undefined) {
-      tokens.push({ kind: 'literal', text: number ?? keyword });
-      // A literal must end at a delimiter: `12ab` or `truex` aren't JSON.
-      if (/[\w.$]/.test(text[index] ?? '')) return null;
-    } else if (variable !== undefined) {
-      if (!variables) return null;
-      tokens.push({ kind: 'variable', text: variable });
-    } else tokens.push({ kind: 'punct', text: punct });
+    const token = jsonToken(match);
+    if (token.kind === 'variable' && !variables) return null;
+    // A literal must end at a delimiter: `12ab` or `truex` aren't JSON.
+    if (token.kind === 'literal' && /[\w.$]/.test(text[index] ?? '')) return null;
+    tokens.push(token);
   }
   return tokens;
 }
 
-function prettyJsonText(text: string, options: PrettyOptions): string | null {
-  const tokens = jsonTokens(text, options.variables ?? false);
-  if (!tokens?.length) return null;
-  const indent = options.indent ?? '  ';
-  let position = 0;
-  const peek = () => tokens[position];
-  const take = () => tokens[position++];
-  const isPunct = (token: JsonToken | undefined, punct: string) =>
-    token?.kind === 'punct' && token.text === punct;
+/** Writes JSON tokens re-indented; its methods return `null` when they don't make up JSON. */
+class JsonPrinter {
+  private position = 0;
 
-  const value = (depth: number): string | null => {
-    const token = take();
+  constructor(
+    private readonly tokens: JsonToken[],
+    private readonly indent: string,
+  ) {}
+
+  print(): string | null {
+    const result = this.value(0);
+    return this.position === this.tokens.length ? result : null;
+  }
+
+  private value(depth: number): string | null {
+    const token = this.take();
     if (!token) return null;
     if (token.kind !== 'punct') return token.text;
     if (token.text !== '{' && token.text !== '[') return null;
-    const object = token.text === '{';
-    const close = object ? '}' : ']';
-    if (isPunct(peek(), close)) {
-      take();
-      return object ? '{}' : '[]';
-    }
-    const inner = indent.repeat(depth + 1);
-    const items: string[] = [];
-    for (;;) {
-      let item = '';
-      if (object) {
-        const key = take();
-        if (key?.kind !== 'string' && key?.kind !== 'variable') return null;
-        if (!isPunct(take(), ':')) return null;
-        item = `${key.text}: `;
-      }
-      const member = value(depth + 1);
-      if (member === null) return null;
-      items.push(inner + item + member);
-      const next = take();
-      if (isPunct(next, close)) break;
-      if (!isPunct(next, ',')) return null;
-    }
-    return `${token.text}\n${items.join(',\n')}\n${indent.repeat(depth)}${close}`;
-  };
+    const close = token.text === '{' ? '}' : ']';
+    if (this.takePunct(close)) return token.text + close;
+    const items = this.items(depth + 1, close);
+    if (!items) return null;
+    return `${token.text}\n${items.join(',\n')}\n${this.indent.repeat(depth)}${close}`;
+  }
 
-  const result = value(0);
-  return result !== null && position === tokens.length ? result : null;
+  /** The members of an object or array, one or more, up to its `close`. */
+  private items(depth: number, close: '}' | ']'): string[] | null {
+    const items: string[] = [];
+    do {
+      const key = close === '}' ? this.key() : '';
+      const member = key === null ? null : this.value(depth);
+      if (member === null) return null;
+      items.push(this.indent.repeat(depth) + key + member);
+    } while (this.takePunct(','));
+    return this.takePunct(close) ? items : null;
+  }
+
+  private key(): string | null {
+    const key = this.take();
+    if (key?.kind !== 'string' && key?.kind !== 'variable') return null;
+    return this.takePunct(':') ? `${key.text}: ` : null;
+  }
+
+  private take(): JsonToken | undefined {
+    const token = this.tokens[this.position];
+    this.position++;
+    return token;
+  }
+
+  /** Takes the next token if it is `punct`. */
+  private takePunct(punct: string): boolean {
+    const token = this.tokens[this.position];
+    if (token?.kind !== 'punct' || token.text !== punct) return false;
+    this.position++;
+    return true;
+  }
+}
+
+function prettyJsonText(text: string, options: PrettyOptions): string | null {
+  const tokens = jsonTokens(text, options.variables ?? false);
+  return tokens?.length ? new JsonPrinter(tokens, options.indent ?? '  ').print() : null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -122,6 +144,12 @@ const XML_TAG = /<(\/?)([^\s/>"'=<]+)((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/y;
 type XmlToken =
   | { kind: 'open' | 'close' | 'empty'; name: string; text: string }
   | { kind: 'verbatim' | 'text'; text: string };
+
+/** The token of a tag, or `null` for one that both closes and is empty (`</a/>`). */
+function xmlTag([text, slash, name, , selfClosing]: RegExpExecArray): XmlToken | null {
+  if (slash) return selfClosing ? null : { kind: 'close', name, text };
+  return { kind: selfClosing ? 'empty' : 'open', name, text };
+}
 
 function xmlTokens(text: string): XmlToken[] | null {
   const tokens: XmlToken[] = [];
@@ -143,71 +171,98 @@ function xmlTokens(text: string): XmlToken[] | null {
     }
     XML_TAG.lastIndex = index;
     const tag = XML_TAG.exec(text);
-    if (!tag) return null;
-    const [whole, slash, name, , selfClosing] = tag;
-    if (slash && selfClosing) return null;
-    const kind = slash ? 'close' : selfClosing ? 'empty' : 'open';
-    tokens.push({ kind, name, text: whole });
+    const token = tag && xmlTag(tag);
+    if (!token) return null;
+    tokens.push(token);
     index = XML_TAG.lastIndex;
   }
   return tokens;
 }
 
+/** Writes XML tokens re-indented, one line at a time. */
+class XmlPrinter {
+  private readonly lines: string[] = [];
+  private readonly open: string[] = [];
+  private sawElement = false;
+  private position = 0;
+
+  constructor(
+    private readonly tokens: XmlToken[],
+    private readonly indent: string,
+    private readonly variables: boolean,
+  ) {}
+
+  /** The text, or `null` when it isn't well-formed. */
+  print(): string | null {
+    while (this.position < this.tokens.length) {
+      const token = this.tokens[this.position];
+      this.position++;
+      if (!this.write(token)) return null;
+    }
+    return this.open.length === 0 && this.sawElement ? this.lines.join('\n') : null;
+  }
+
+  /** Writes a token (an element that fits on one line, whole); `false` when it can't be there. */
+  private write(token: XmlToken): boolean {
+    switch (token.kind) {
+      case 'open':
+        if (!this.startElement()) return false;
+        this.writeOpen(token.name, token.text);
+        return true;
+      case 'close':
+        if (this.open.pop() !== token.name) return false;
+        this.line(token.text);
+        return true;
+      case 'empty':
+        if (!this.startElement()) return false;
+        this.line(token.text);
+        return true;
+      case 'verbatim':
+        this.line(token.text);
+        return true;
+      case 'text':
+        return this.writeText(token.text.trim());
+    }
+  }
+
+  /** Whether an element can start here: there is only one root. */
+  private startElement(): boolean {
+    if (this.sawElement && this.open.length === 0) return false;
+    this.sawElement = true;
+    return true;
+  }
+
+  private writeOpen(name: string, text: string): void {
+    // An element that is empty or holds only text stays on one line: <name>Ada</name>.
+    const next = this.tokens[this.position];
+    const content = next?.kind === 'text' ? next.text.trim() : '';
+    const closeAt = this.position + (next?.kind === 'text' ? 1 : 0);
+    const close = this.tokens[closeAt];
+    if (close?.kind === 'close' && close.name === name) {
+      this.line(text + content + close.text);
+      this.position = closeAt + 1;
+      return;
+    }
+    this.line(text);
+    this.open.push(name);
+  }
+
+  private writeText(content: string): boolean {
+    if (!content) return true;
+    // Text outside the root element isn't XML, except a `{{variable}}` standing for markup.
+    const isMarkup = this.variables && /^(\{\{[^{}]*\}\}\s*)+$/.test(content);
+    if (this.open.length === 0 && !isMarkup) return false;
+    this.line(content);
+    return true;
+  }
+
+  private line(text: string): void {
+    this.lines.push(this.indent.repeat(this.open.length) + text);
+  }
+}
+
 function prettyXmlText(text: string, options: PrettyOptions): string | null {
   const tokens = xmlTokens(text.trim());
   if (!tokens?.length) return null;
-  const indent = options.indent ?? '  ';
-  const lines: string[] = [];
-  const open: string[] = [];
-  let sawElement = false;
-
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    const pad = indent.repeat(open.length);
-    switch (token.kind) {
-      case 'open': {
-        if (sawElement && open.length === 0) return null; // A second root element.
-        sawElement = true;
-        // An element holding only text stays on one line: <name>Ada</name>.
-        const next = tokens[i + 1];
-        const after = tokens[i + 2];
-        if (next?.kind === 'close' && next.name === token.name) {
-          lines.push(pad + token.text + next.text);
-          i += 1;
-          break;
-        }
-        if (next?.kind === 'text' && after?.kind === 'close' && after.name === token.name) {
-          lines.push(pad + token.text + next.text.trim() + after.text);
-          i += 2;
-          break;
-        }
-        lines.push(pad + token.text);
-        open.push(token.name);
-        break;
-      }
-      case 'close':
-        if (open.pop() !== token.name) return null;
-        lines.push(indent.repeat(open.length) + token.text);
-        break;
-      case 'empty':
-        if (sawElement && open.length === 0) return null;
-        sawElement = true;
-        lines.push(pad + token.text);
-        break;
-      case 'verbatim':
-        lines.push(pad + token.text);
-        break;
-      case 'text': {
-        const content = token.text.trim();
-        if (!content) break;
-        // Text outside the root element isn't XML, except a `{{variable}}` standing for markup.
-        if (open.length === 0 && !(options.variables && /^(\{\{[^{}]*\}\}\s*)+$/.test(content))) {
-          return null;
-        }
-        lines.push(pad + content);
-        break;
-      }
-    }
-  }
-  return open.length === 0 && sawElement ? lines.join('\n') : null;
+  return new XmlPrinter(tokens, options.indent ?? '  ', options.variables ?? false).print();
 }

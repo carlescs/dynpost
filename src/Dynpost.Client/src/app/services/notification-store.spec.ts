@@ -6,9 +6,12 @@ describe('NotificationStore', () => {
 
   it('replaces the notice with the same key and keeps the newest few', () => {
     const store = TestBed.inject(NotificationStore);
+    const startedThenPassed = [
+      { key: 'a', tone: 'info', title: 'A started', message: '' },
+      { key: 'a', tone: 'success', title: 'A passed', message: '' },
+    ] as const;
 
-    store.push({ key: 'a', tone: 'info', title: 'A started', message: '' });
-    store.push({ key: 'a', tone: 'success', title: 'A passed', message: '' });
+    for (const notice of startedThenPassed) store.push(notice);
     for (let i = 0; i < MAX_NOTICES; i++)
       store.push({ tone: 'info', title: `Other ${i}`, message: '' });
 
@@ -16,8 +19,7 @@ describe('NotificationStore', () => {
       Array.from({ length: MAX_NOTICES }, (_, i) => `Other ${i}`),
     );
     store.notices.set([]);
-    store.push({ key: 'a', tone: 'info', title: 'A started', message: '' });
-    store.push({ key: 'a', tone: 'success', title: 'A passed', message: '' });
+    for (const notice of startedThenPassed) store.push(notice);
     expect(store.notices().map((n) => n.title)).toEqual(['A passed']);
   });
 
@@ -25,8 +27,11 @@ describe('NotificationStore', () => {
     vi.useFakeTimers();
     const store = TestBed.inject(NotificationStore);
 
-    store.push({ tone: 'success', title: 'Passed', message: '' });
-    store.push({ tone: 'error', title: 'Failed', message: '' });
+    for (const notice of [
+      { tone: 'success', title: 'Passed', message: '' },
+      { tone: 'error', title: 'Failed', message: '' },
+    ] as const)
+      store.push(notice);
     vi.advanceTimersByTime(NOTICE_MS);
 
     expect(store.notices().map((n) => n.title)).toEqual(['Failed']);

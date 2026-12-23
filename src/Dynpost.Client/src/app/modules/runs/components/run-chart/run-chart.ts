@@ -81,7 +81,7 @@ export class RunChart {
   protected readonly area = computed(() => {
     const points = this.linePoints();
     if (points.length === 0) return '';
-    return `${points[0].x.toFixed(1)},${HEIGHT} ${this.line()} ${points[points.length - 1].x.toFixed(1)},${HEIGHT}`;
+    return `${points[0].x.toFixed(1)},${HEIGHT} ${this.line()} ${points.at(-1)!.x.toFixed(1)},${HEIGHT}`;
   });
 
   /** The hovered second: its numbers and where its marks are, in percent of the plot. */

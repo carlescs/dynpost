@@ -34,43 +34,65 @@ export function formatDatePattern(date: Date, pattern: string, format: DateForma
   let index = 0;
   while (index < pattern.length) {
     const char = pattern[index];
-    if (char === "'" || char === '"') {
-      const end = pattern.indexOf(char, index + 1);
-      const stop = end < 0 ? pattern.length : end;
-      result += pattern.slice(index + 1, stop);
-      index = stop + 1;
-      continue;
+    if (PATTERN_LETTERS.includes(char)) {
+      let count = 1;
+      while (pattern[index + count] === char) count++;
+      index += count;
+      result += field(date, char, count, format, genitive);
+    } else {
+      const { text, next } = literal(pattern, index, format);
+      index = next;
+      result += text;
     }
-    if (char === '\\') {
-      result += pattern[index + 1] ?? '';
-      index += 2;
-      continue;
-    }
-    if (char === '%') {
-      index++;
-      continue;
-    }
-    if (char === '/') {
-      result += format.dateSeparator;
-      index++;
-      continue;
-    }
-    if (char === ':') {
-      result += format.timeSeparator;
-      index++;
-      continue;
-    }
-    if (!PATTERN_LETTERS.includes(char)) {
-      result += char;
-      index++;
-      continue;
-    }
-    let count = 1;
-    while (pattern[index + count] === char) count++;
-    index += count;
-    result += field(date, char, count, format, genitive);
   }
   return result;
+}
+
+/** What the pattern has at `index` that isn't a field: its text, and where the pattern goes on. */
+function literal(
+  pattern: string,
+  index: number,
+  format: DateFormat,
+): { text: string; next: number } {
+  const char = pattern[index];
+  switch (char) {
+    case "'":
+    case '"': {
+      const end = pattern.indexOf(char, index + 1);
+      const stop = end < 0 ? pattern.length : end;
+      return { text: pattern.slice(index + 1, stop), next: stop + 1 };
+    }
+    case '\\':
+      return { text: pattern[index + 1] ?? '', next: index + 2 };
+    case '%':
+      return { text: '', next: index + 1 };
+    case '/':
+      return { text: format.dateSeparator, next: index + 1 };
+    case ':':
+      return { text: format.timeSeparator, next: index + 1 };
+    default:
+      return { text: char, next: index + 1 };
+  }
+}
+
+function dayField(date: Date, count: number, format: DateFormat): string {
+  if (count <= 2) return pad(date.getDate(), count);
+  return (count === 3 ? format.abbreviatedDayNames : format.dayNames)[date.getDay()];
+}
+
+function monthField(date: Date, count: number, format: DateFormat, genitive: boolean): string {
+  const month = date.getMonth();
+  if (count <= 2) return pad(month + 1, count);
+  if (count === 3) {
+    return (genitive ? format.abbreviatedMonthGenitiveNames : format.abbreviatedMonthNames)[month];
+  }
+  return (genitive ? format.monthGenitiveNames : format.monthNames)[month];
+}
+
+function yearField(date: Date, count: number): string {
+  const year = date.getFullYear();
+  if (count === 1) return String(year % 100);
+  return count === 2 ? pad(year % 100, 2) : pad(year, count);
 }
 
 function field(
@@ -83,24 +105,11 @@ function field(
   const hours = date.getHours();
   switch (letter) {
     case 'd':
-      if (count <= 2) return pad(date.getDate(), count);
-      return (count === 3 ? format.abbreviatedDayNames : format.dayNames)[date.getDay()];
-    case 'M': {
-      const month = date.getMonth();
-      if (count <= 2) return pad(month + 1, count);
-      if (count === 3) {
-        return (genitive ? format.abbreviatedMonthGenitiveNames : format.abbreviatedMonthNames)[
-          month
-        ];
-      }
-      return (genitive ? format.monthGenitiveNames : format.monthNames)[month];
-    }
-    case 'y': {
-      const year = date.getFullYear();
-      if (count === 1) return String(year % 100);
-      if (count === 2) return pad(year % 100, 2);
-      return pad(year, count);
-    }
+      return dayField(date, count, format);
+    case 'M':
+      return monthField(date, count, format, genitive);
+    case 'y':
+      return yearField(date, count);
     case 'h':
       return pad(hours % 12 || 12, Math.min(count, 2));
     case 'H':

@@ -181,20 +181,14 @@ export function settingsRows(request: RequestContent): KeyValue[] {
   return Object.entries(SETTING_LABELS).flatMap(([key, label]) => {
     const value = request.settings[key as keyof RequestContent['settings']];
     if (value === null || value === undefined) return [];
-    const text =
-      key === 'timeoutMs'
-        ? value === 0
-          ? 'no timeout'
-          : `${Number(value) / 1000} s`
-        : typeof value === 'boolean'
-          ? value
-            ? 'yes'
-            : 'no'
-          : key === 'httpVersion'
-            ? `HTTP/${value}`
-            : String(value);
-    return [{ key: label, value: text, enabled: true }];
+    return [{ key: label, value: settingText(key, value), enabled: true }];
   });
+}
+
+function settingText(key: string, value: string | number | boolean): string {
+  if (key === 'timeoutMs') return value === 0 ? 'no timeout' : `${Number(value) / 1000} s`;
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  return key === 'httpVersion' ? `HTTP/${value}` : String(value);
 }
 
 /** A request's path variables (as `:name`) followed by its query parameters, as table rows. */

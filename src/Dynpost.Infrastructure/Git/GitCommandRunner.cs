@@ -10,7 +10,7 @@ internal sealed record GitCommandResult(int ExitCode, string StandardOutput, str
 }
 
 /// <summary>Thrown when the git executable cannot be started.</summary>
-internal sealed class GitNotFoundException(string executable, Exception inner)
+public sealed class GitNotFoundException(string executable, Exception inner)
     : Exception($"Could not start '{executable}'.", inner);
 
 /// <summary>

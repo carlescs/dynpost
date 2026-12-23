@@ -57,7 +57,8 @@ public sealed class CurlConverter : ICurlConverter
     private static Result<CurlOptions> ReadOptions(List<string> words)
     {
         var options = new CurlOptions();
-        for (var i = 1; i < words.Count; i++)
+        var i = 1;
+        while (i < words.Count)
         {
             ExpandShortGroup(words, i);
             var word = words[i];
@@ -78,7 +79,7 @@ public sealed class CurlConverter : ICurlConverter
                 return new Error(ErrorCodes.InvalidRequest, $"'{word}' needs a valid value.");
             }
 
-            i = values.Index;
+            i = values.Index + 1;
         }
 
         return options;
@@ -832,22 +833,21 @@ public sealed class CurlConverter : ICurlConverter
         var words = new List<string>();
         var current = new StringBuilder();
         var inWord = false;
-        for (var i = 0; i < text.Length; i++)
+        var i = 0;
+        while (i < text.Length)
         {
-            var c = text[i];
-            if (char.IsWhiteSpace(c))
+            if (!char.IsWhiteSpace(text[i]))
             {
-                if (inWord)
-                {
-                    words.Add(current.ToString());
-                    current.Clear();
-                    inWord = false;
-                }
-
-                continue;
+                inWord = cmd ? ReadCmd(text, ref i, current) : ReadPosix(text, ref i, current);
+            }
+            else if (inWord)
+            {
+                words.Add(current.ToString());
+                current.Clear();
+                inWord = false;
             }
 
-            inWord = cmd ? ReadCmd(text, ref i, current) : ReadPosix(text, ref i, current);
+            i++;
         }
 
         if (inWord)

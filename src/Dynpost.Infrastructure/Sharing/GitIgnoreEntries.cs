@@ -45,7 +45,8 @@ internal static class GitIgnoreEntries
         }
 
         var builder = new StringBuilder();
-        for (var i = 1; i < line.Length; i++)
+        var i = 1;
+        while (i < line.Length)
         {
             var c = line[i];
             if (c == '\\')
@@ -55,7 +56,8 @@ internal static class GitIgnoreEntries
                     return null;
                 }
 
-                builder.Append(line[++i]);
+                i++;
+                builder.Append(line[i]);
             }
             else if (GlobCharacters.Contains(c))
             {
@@ -65,6 +67,8 @@ internal static class GitIgnoreEntries
             {
                 builder.Append(c);
             }
+
+            i++;
         }
 
         // Unescaped trailing spaces are not part of the pattern.

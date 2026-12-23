@@ -1,7 +1,7 @@
 import { Component, computed, effect, inject, input, signal } from '@angular/core';
 import { FaIconComponent } from '@fortawesome/angular-fontawesome';
 import { faFloppyDisk, faFolder, faSpinner } from '@fortawesome/free-solid-svg-icons';
-import { InheritedSettingsDto } from '../../../../models/messages';
+import { InheritedSettingsDto, RequestSettingsDto } from '../../../../models/messages';
 import { KeyValue, REQUESTS_FOLDER, RequestAuth } from '../../../../models/workspace';
 import { FolderDraft, FolderSettingsStore } from '../../../../services/folder-settings-store';
 import { KeyValueTable } from '../../../../components/key-value-table/key-value-table';
@@ -9,7 +9,6 @@ import { AuthEditor } from '../auth-editor/auth-editor';
 import { InheritedHeaders } from '../inherited-headers/inherited-headers';
 import { InheritedVariables } from '../inherited-variables/inherited-variables';
 import { SettingsEditor, settingsCount } from '../settings-editor/settings-editor';
-import { RequestSettingsDto } from '../../../../models/messages';
 
 type FolderTab = 'headers' | 'auth' | 'variables' | 'settings';
 
@@ -100,7 +99,7 @@ export class FolderEditor {
 
   protected count(draft: FolderDraft, tab: FolderTab): number {
     if (tab === 'settings') return settingsCount(draft.settings);
-    const rows = tab === 'headers' ? draft.headers : tab === 'variables' ? draft.variables : [];
-    return rows.filter((r) => r.enabled && r.key).length;
+    if (tab === 'auth') return 0;
+    return draft[tab].filter((r) => r.enabled && r.key).length;
   }
 }

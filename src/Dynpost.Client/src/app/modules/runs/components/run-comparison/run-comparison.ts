@@ -33,7 +33,7 @@ export class RunComparison {
   protected readonly dates = inject(DateFormatStore);
   readonly comparison = input.required<RunComparisonDto>();
   /** Asks to close the comparison and show the dashboard again. */
-  readonly close = output<void>();
+  readonly closed = output<void>();
 
   protected readonly faArrowRight = faArrowRight;
   protected readonly faCodeCompare = faCodeCompare;
