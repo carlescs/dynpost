@@ -30,6 +30,10 @@ namespace Dynpost.Application.Settings;
 /// The workspace folders with run schedules, whose plans run in the background whichever
 /// workspace is open; <c>null</c> when there are none.
 /// </param>
+/// <param name="MultipleInstances">
+/// Whether several instances of the app may run at the same time; <c>null</c> is <c>false</c>:
+/// starting the app again shows the window of the one already running.
+/// </param>
 public sealed record AppSettings(
     string? LastWorkspacePath = null,
     string? Theme = null,
@@ -40,7 +44,8 @@ public sealed record AppSettings(
     SecretSettings? Secrets = null,
     bool? NativeTitleBar = null,
     TraySettings? Tray = null,
-    IReadOnlyList<string>? ScheduledWorkspaces = null)
+    IReadOnlyList<string>? ScheduledWorkspaces = null,
+    bool? MultipleInstances = null)
 {
     public static AppSettings Default { get; } = new();
 }

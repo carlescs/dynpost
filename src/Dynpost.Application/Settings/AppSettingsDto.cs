@@ -6,12 +6,14 @@ namespace Dynpost.Application.Settings;
 /// <param name="ActivityOrder">The order of the activity bar's views; empty for the default order.</param>
 /// <param name="NativeTitleBar">Whether the window keeps the operating system's title bar (from the next start).</param>
 /// <param name="Tray">Whether minimizing or closing the window hides it to the system tray; <c>null</c> reads as never.</param>
+/// <param name="MultipleInstances">Whether starting the app again opens another instance instead of showing the running one.</param>
 public sealed record AppSettingsDto(
     string Theme,
     HistorySettingsDto History,
     IReadOnlyList<string> ActivityOrder,
     bool NativeTitleBar = false,
-    TraySettings? Tray = null)
+    TraySettings? Tray = null,
+    bool MultipleInstances = false)
 {
     public static AppSettingsDto From(AppSettings settings) =>
         new(
@@ -19,7 +21,8 @@ public sealed record AppSettingsDto(
             HistorySettingsDto.From(settings.History ?? HistorySettings.Default),
             settings.ActivityOrder ?? [],
             settings.NativeTitleBar ?? false,
-            settings.Tray ?? TraySettings.Default);
+            settings.Tray ?? TraySettings.Default,
+            settings.MultipleInstances ?? false);
 }
 
 /// <summary>How responses are kept in the requests' history.</summary>

@@ -107,8 +107,14 @@ internal sealed class WindowTray : ISystemTray
         }
     }
 
-    /// <summary>Shows the window again and brings it to the front, wherever it was.</summary>
-    public void ShowWindow() => OnUiThread(Open);
+    /// <summary>Shows the window again and brings it to the front, wherever it was; one still opening will show anyway.</summary>
+    public void ShowWindow()
+    {
+        if (_created)
+        {
+            OnUiThread(Open);
+        }
+    }
 
     /// <summary>
     /// Shows a notification from the tray icon where the platform's tray can (Windows), adding the

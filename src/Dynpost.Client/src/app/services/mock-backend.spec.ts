@@ -416,6 +416,9 @@ describe('MockBackend workspace, folders, git, settings and mcp', () => {
     await call('settings.setTheme', { theme: 'dark' });
     await call('settings.setHistory', { enabled: true, maxEntries: 10, maxBodyBytes: 1024 });
     await call('settings.setTitleBar', { native: false });
+    expect(await call('settings.setMultipleInstances', { allowed: true })).toMatchObject({
+      multipleInstances: true,
+    });
     await call('settings.setActivityOrder', { order: ['explorer', 'git'] });
 
     await call('secrets.getSettings');

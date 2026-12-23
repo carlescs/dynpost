@@ -6,7 +6,7 @@ import { ThemeStore } from '../../services/theme-store';
 import { WindowFrame } from '../../services/window-frame';
 
 /**
- * The general settings: the color theme and the window (title bar, system tray). Each applies
+ * The general settings: the color theme and the window (title bar, instances, system tray). Each is saved
  * as soon as it is changed. A section of the settings page.
  */
 @Component({

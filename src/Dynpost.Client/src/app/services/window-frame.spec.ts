@@ -160,6 +160,26 @@ describe('WindowFrame', () => {
     expect(frame.restartNeeded()).toBe(true);
   });
 
+  it('saves whether several instances may run, and goes back when that fails', async () => {
+    const { frame, send } = setup({
+      frame: 'custom',
+      platform: 'linux',
+      maximized: false,
+      tray: false,
+    });
+    await frame.load();
+    expect(frame.multipleInstances()).toBe(false);
+
+    await frame.setMultipleInstances(true);
+    expect(send).toHaveBeenCalledWith('settings.setMultipleInstances', { allowed: true });
+    expect(frame.multipleInstances()).toBe(true);
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    send.mockRejectedValueOnce(new Error('disk full'));
+    await frame.setMultipleInstances(false);
+    expect(frame.multipleInstances()).toBe(true);
+  });
+
   it('offers no title bar setting in the browser preview', async () => {
     const { frame } = setup({ frame: 'native', platform: 'web', maximized: false, tray: false });
     await frame.load();

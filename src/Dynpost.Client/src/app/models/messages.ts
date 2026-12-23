@@ -790,6 +790,8 @@ export interface AppSettingsDto {
   nativeTitleBar: boolean;
   /** Whether minimizing or closing the window hides it to the system tray. */
   tray: TraySettingsDto;
+  /** Whether starting the app again opens another instance instead of showing the running one. */
+  multipleInstances: boolean;
 }
 
 /**
@@ -1513,6 +1515,8 @@ export interface BridgeMessages {
   'window.startResize': { payload: { edge: WindowEdge }; result: null };
   /** Uses the system's title bar (or the app's own) from the next start. */
   'settings.setTitleBar': { payload: { native: boolean }; result: AppSettingsDto };
+  /** Lets several instances of the app run at once, or only one, from the next start. */
+  'settings.setMultipleInstances': { payload: { allowed: boolean }; result: AppSettingsDto };
   /** Shows or removes the tray icon and what minimizing or closing does, at once. */
   'settings.setTray': { payload: TraySettingsDto; result: AppSettingsDto };
 }

@@ -35,6 +35,8 @@ export class WindowFrame {
   });
   /** The saved choice, which the window follows from the next start. */
   readonly nativeTitleBar = signal(false);
+  /** Whether starting the app again opens another instance (each start reads the saved choice). */
+  readonly multipleInstances = signal(false);
   /** Whether minimizing or closing hides the window to the tray (applies at once). */
   readonly tray = signal<TraySettingsDto>({ minimizeToTray: false, closeToTray: false });
   /** Whether the tray settings can be changed: the system can show a tray icon. */
@@ -79,6 +81,7 @@ export class WindowFrame {
       ]);
       if (state) this.state.set(state);
       this.nativeTitleBar.set(settings?.nativeTitleBar ?? false);
+      this.multipleInstances.set(settings?.multipleInstances ?? false);
       if (settings?.tray) this.tray.set(settings.tray);
     } catch (error) {
       console.warn('Could not read the window state', error);
@@ -93,6 +96,17 @@ export class WindowFrame {
     } catch (error) {
       this.nativeTitleBar.set(previous);
       console.warn('Could not save the title bar setting', error);
+    }
+  }
+
+  async setMultipleInstances(allowed: boolean): Promise<void> {
+    const previous = this.multipleInstances();
+    this.multipleInstances.set(allowed);
+    try {
+      await this.bridge.send('settings.setMultipleInstances', { allowed });
+    } catch (error) {
+      this.multipleInstances.set(previous);
+      console.warn('Could not save the multiple instances setting', error);
     }
   }
 

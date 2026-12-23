@@ -298,6 +298,8 @@ internal static class BridgeHandlers
                 (p, ct) => Use<SetActivityOrder>().ExecuteAsync(p.Order, ct))
             .Register<SetTitleBarPayload, AppSettingsDto>(BridgeMessageTypes.SettingsSetTitleBar,
                 (p, ct) => Use<SetTitleBar>().ExecuteAsync(p.Native, ct))
+            .Register<SetMultipleInstancesPayload, AppSettingsDto>(BridgeMessageTypes.SettingsSetMultipleInstances,
+                (p, ct) => Use<SetMultipleInstances>().ExecuteAsync(p.Allowed, ct))
             .Register<TraySettings, AppSettingsDto>(BridgeMessageTypes.SettingsSetTray,
                 (p, ct) => Use<SetTraySettings>().ExecuteAsync(p, ct))
             .Register(BridgeMessageTypes.McpStatus,

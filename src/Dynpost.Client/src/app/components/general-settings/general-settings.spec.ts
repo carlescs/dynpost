@@ -58,6 +58,21 @@ describe('GeneralSettings', () => {
     expect(setNative).toHaveBeenCalledWith(true);
   });
 
+  it('lets several instances run in the desktop app', () => {
+    const { fixture, switchNamed } = setup();
+    const frame = TestBed.inject(WindowFrame);
+    const setMultiple = vi.spyOn(frame, 'setMultipleInstances').mockResolvedValue();
+    expect(switchNamed('Allow multiple instances')).toBeUndefined();
+    frame.state.set({ frame: 'custom', platform: 'linux', maximized: false, tray: false });
+    fixture.detectChanges();
+
+    const toggle = switchNamed('Allow multiple instances')!;
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    toggle.click();
+
+    expect(setMultiple).toHaveBeenCalledWith(true);
+  });
+
   it('offers the tray settings where the system has a tray', () => {
     const { fixture, switchNamed } = setup();
     const frame = TestBed.inject(WindowFrame);

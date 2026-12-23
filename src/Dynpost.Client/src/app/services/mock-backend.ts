@@ -246,6 +246,7 @@ export class MockBackend {
   private theme: Theme = 'light';
   private activityOrder: string[] = [];
   private nativeTitleBar = false;
+  private multipleInstances = false;
   private readonly tray = { minimizeToTray: false, closeToTray: false };
   /** The MCP server's settings; it never runs in the browser preview. */
   private mcp = { enabled: false, port: 47823, token: null as string | null };
@@ -387,6 +388,7 @@ export class MockBackend {
     'settings.setTray': () =>
       fail('settings.tray_unsupported', "The browser preview can't show a tray icon."),
     'settings.setTitleBar': (payload) => this.settingsSetTitleBar(payload),
+    'settings.setMultipleInstances': (payload) => this.settingsSetMultipleInstances(payload),
     // The browser preview has no file system: any folder will do, and a clone opens the sample.
     'workspace.pickCloneFolder': () => ok('/preview'),
     'workspace.clone': (payload) => this.workspaceClone(payload),
@@ -529,6 +531,7 @@ export class MockBackend {
       activityOrder: [...this.activityOrder],
       nativeTitleBar: this.nativeTitleBar,
       tray: { ...this.tray },
+      multipleInstances: this.multipleInstances,
     };
   }
 
@@ -643,6 +646,11 @@ export class MockBackend {
 
   private settingsSetTitleBar(payload: Payload): Reply {
     this.nativeTitleBar = payload['native'] === true;
+    return ok(this.settings());
+  }
+
+  private settingsSetMultipleInstances(payload: Payload): Reply {
+    this.multipleInstances = payload['allowed'] === true;
     return ok(this.settings());
   }
 

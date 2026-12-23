@@ -166,6 +166,11 @@ runners, mock servers, cloud accounts. See `README.md` for the planned workspace
   lights with a transparent, full-size-content title bar and `performWindowDragWithEvent:`. The
   client's `services/window-frame.ts` starts drags from the header and `components/window-edges`
   draws the resize handles the platform lacks.
+- Single instance: `Program.Main` asks `Application/Instances/ClaimInstance.cs` whether to run. The
+  `ISingleInstance` port (`Infrastructure/Instances/LockFileSingleInstance.cs`) holds `instance.lock`
+  next to the user settings and listens on a named pipe, on which a second start asks the first to
+  show its window. The per-user `AppSettings.MultipleInstances` (settings page) allows several; turn
+  it on to `dotnet run` while an installed copy is open.
 - Tray: the per-user `AppSettings.Tray` (`Application/Settings/TraySettings.cs`, changed by
   `SetTraySettings`, applied at startup by `StartSystemTray`, through the `ISystemTray` port) shows
   an icon in the system tray and hides the window there when it is minimized or closed, so sends,

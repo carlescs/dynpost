@@ -7,6 +7,7 @@ using Dynpost.Application.Folders;
 using Dynpost.Application.Git;
 using Dynpost.Application.History;
 using Dynpost.Application.Http;
+using Dynpost.Application.Instances;
 using Dynpost.Application.Interchange;
 using Dynpost.Application.OAuth2;
 using Dynpost.Application.Requests;
@@ -30,6 +31,7 @@ using Dynpost.Infrastructure.Environments;
 using Dynpost.Infrastructure.Git;
 using Dynpost.Infrastructure.History;
 using Dynpost.Infrastructure.Http;
+using Dynpost.Infrastructure.Instances;
 using Dynpost.Infrastructure.Interchange;
 using Dynpost.Infrastructure.OAuth2;
 using Dynpost.Infrastructure.Runs;
@@ -68,6 +70,12 @@ internal static class Program
         }
 
         using var services = ConfigureServices();
+        // Only one instance runs unless the user allows more: a second one shows the first's window.
+        if (!services.GetRequiredService<ClaimInstance>().Execute())
+        {
+            return;
+        }
+
         var assets = new BundledAssets(wwwroot);
 
         var window = new PhotinoWindow()
@@ -125,8 +133,12 @@ internal static class Program
         });
         // Off unless the user turned it on; a failure to start is shown in its settings.
         _ = services.GetRequiredService<StartMcpServer>().ExecuteAsync();
+        var instance = services.GetRequiredService<LockFileSingleInstance>();
+        instance.Listen(tray.ShowWindow);
 
         window.Load(BundledAssets.StartUri).WaitForClose();
+        // First, so the app can be started again while this process finishes.
+        instance.Dispose();
         tray.Remove();
     }
 
@@ -187,6 +199,10 @@ internal static class Program
             .AddSingleton<ICollectionExporter, OpenApiExporter>()
             .AddSingleton<ICollectionExporter, HarExporter>()
             .AddSingleton<IAppSettingsStore>(new JsonAppSettingsStore(JsonAppSettingsStore.DefaultFilePath, JsonAppSettingsStore.LegacyDefaultFilePath))
+            .AddSingleton(_ => new LockFileSingleInstance(
+                Path.Combine(Path.GetDirectoryName(JsonAppSettingsStore.DefaultFilePath)!, "instance.lock")))
+            .AddSingleton<ISingleInstance>(provider => provider.GetRequiredService<LockFileSingleInstance>())
+            .AddTransient<ClaimInstance>()
             .AddSingleton<IAppUpdater>(new VelopackAppUpdater(ReleasesRepository))
             .AddSingleton<IAppInfo, AssemblyAppInfo>()
             .AddSingleton<IWebBrowser, SystemWebBrowser>()
@@ -206,6 +222,7 @@ internal static class Program
             .AddTransient<SetHistorySettings>()
             .AddTransient<SetActivityOrder>()
             .AddTransient<SetTitleBar>()
+            .AddTransient<SetMultipleInstances>()
             .AddSingleton<WindowTray>()
             .AddSingleton<SystemNotifications>()
             .AddSingleton<ISystemTray>(provider => provider.GetRequiredService<WindowTray>())
