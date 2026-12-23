@@ -27,7 +27,7 @@ internal static partial class InterchangeDocument
     public static JsonNode? Parse(string text, out string? error)
     {
         error = null;
-        var trimmed = text.TrimStart('﻿', ' ', '\t', '\r', '\n');
+        var trimmed = text.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
         if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
         {
             try

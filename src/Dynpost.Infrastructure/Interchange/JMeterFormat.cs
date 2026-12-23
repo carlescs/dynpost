@@ -35,7 +35,7 @@ internal static class JMeterFormat
     private const string DefaultPlanName = "Test Plan";
 
     /// <summary>Whether the text is XML rather than JSON or YAML (it starts with <c>&lt;</c>).</summary>
-    public static bool IsXml(string text) => text.AsSpan().TrimStart().TrimStart('﻿').StartsWith("<");
+    public static bool IsXml(string text) => text.AsSpan().TrimStart().TrimStart('\uFEFF').StartsWith("<");
 
     /// <summary>Reads a test plan, or says why the XML can't be read as one.</summary>
     public static Result<ParsedCollection> Import(string text, string fileName)
@@ -51,7 +51,7 @@ internal static class JMeterFormat
                 IgnoreComments = true,
                 IgnoreProcessingInstructions = true,
             };
-            using var reader = XmlReader.Create(new StringReader(text.TrimStart('﻿')), settings);
+            using var reader = XmlReader.Create(new StringReader(text.TrimStart('\uFEFF')), settings);
             document = XDocument.Load(reader);
         }
         catch (XmlException ex)
@@ -1466,7 +1466,8 @@ internal static class JMeterFormat
         private static int Closing(string text, int from)
         {
             var depth = 0;
-            for (var i = from; i < text.Length; i++)
+            var i = from;
+            while (i < text.Length)
             {
                 if (text[i] == '$' && i + 1 < text.Length && text[i + 1] == '{')
                 {
@@ -1482,6 +1483,8 @@ internal static class JMeterFormat
 
                     depth--;
                 }
+
+                i++;
             }
 
             return -1;
@@ -1568,7 +1571,8 @@ internal static class JMeterFormat
             var args = new List<string>();
             var current = new StringBuilder();
             var depth = 0;
-            for (var i = 0; i < text.Length; i++)
+            var i = 0;
+            while (i < text.Length)
             {
                 var c = text[i];
                 if (c == '\\' && i + 1 < text.Length && text[i + 1] == ',')
@@ -1596,6 +1600,8 @@ internal static class JMeterFormat
                 {
                     current.Append(c);
                 }
+
+                i++;
             }
 
             args.Add(current.ToString());

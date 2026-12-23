@@ -439,9 +439,9 @@ public sealed class SendRequest(
 
         public string Url(Uri url) => SecretMasking.MaskUrl(url, SensitiveParams, Secrets);
 
-        public string Header(string name, string value) => SecretMasking.MaskHeader(name, value, SensitiveHeaders, Secrets);
+        public string MaskedHeader(string name, string value) => SecretMasking.MaskHeader(name, value, SensitiveHeaders, Secrets);
 
         public List<KeyValueDto> Headers(IEnumerable<KeyValuePair<string, string>> headers) =>
-            headers.Select(h => new KeyValueDto(h.Key, Header(h.Key, h.Value))).ToList();
+            headers.Select(h => new KeyValueDto(h.Key, MaskedHeader(h.Key, h.Value))).ToList();
     }
 }

@@ -755,9 +755,11 @@ public sealed class GitCliService : IGitService
     {
         var entries = output.Split('\0');
         var paths = new List<string>();
-        for (var i = 0; i < entries.Length; i++)
+        var next = 0;
+        while (next < entries.Length)
         {
-            var entry = entries[i];
+            var entry = entries[next];
+            next++;
             if (entry.Length < 4)
             {
                 continue;
@@ -766,7 +768,7 @@ public sealed class GitCliService : IGitService
             paths.Add(entry[3..]);
             if (entry[0] is 'R' or 'C')
             {
-                i++; // The original path follows as its own entry.
+                next++; // The original path follows as its own entry.
             }
         }
 

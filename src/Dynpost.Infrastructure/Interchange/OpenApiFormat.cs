@@ -41,7 +41,13 @@ internal static partial class OpenApiFormat
         {
             if (operation.Arr("tags").Select(t => t.Text()).FirstOrDefault(t => !string.IsNullOrEmpty(t)) is { } tag)
             {
-                (tagged.TryGetValue(tag, out var list) ? list : tagged[tag] = []).Add(request);
+                if (!tagged.TryGetValue(tag, out var list))
+                {
+                    list = [];
+                    tagged[tag] = list;
+                }
+
+                list.Add(request);
             }
             else
             {
@@ -174,7 +180,7 @@ internal static partial class OpenApiFormat
             headers.Add(new KeyValueEntry("Content-Type", contentType));
         }
 
-        var auth = Security(context, operation.Get("security") ?? context.Root.Get("security"), name);
+        var auth = Security(context, operation.Get("security") ?? context.Root.Get("security"));
         return new HttpRequestDefinition(name, method, url, query, headers, auth, body)
         {
             PathParams = pathParams,
@@ -395,7 +401,7 @@ internal static partial class OpenApiFormat
 
     /// <summary>The servers, worked out (and warned about) once.</summary>
     private static List<(string Name, string Url)> Servers(Context context) =>
-        context.Servers ??= context.Swagger ? SwaggerServers(context) : OpenApiServers(context);
+        context.KnownServers ??= context.Swagger ? SwaggerServers(context) : OpenApiServers(context);
 
     private static List<(string Name, string Url)> OpenApiServers(Context context)
     {
@@ -502,7 +508,7 @@ internal static partial class OpenApiFormat
     }
 
     /// <summary>The auth for the first security requirement Dynpost can use.</summary>
-    private static RequestAuth Security(Context context, JsonNode? requirements, string owner)
+    private static RequestAuth Security(Context context, JsonNode? requirements)
     {
         var schemes = context.Swagger ? context.Root.Obj("securityDefinitions") : context.Root.Obj("components").Obj("securitySchemes");
         foreach (var requirement in requirements is JsonArray array ? array.OfType<JsonObject>() : [])
@@ -576,7 +582,7 @@ internal static partial class OpenApiFormat
 
         public HashSet<string> WarnedOAuth { get; } = new(StringComparer.Ordinal);
 
-        public List<(string Name, string Url)>? Servers { get; set; }
+        public List<(string Name, string Url)>? KnownServers { get; set; }
 
         public void UseAuthVariable(string name)
         {

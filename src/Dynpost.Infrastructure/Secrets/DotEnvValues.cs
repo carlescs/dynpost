@@ -59,9 +59,11 @@ public sealed class DotEnvValues(IAppSettingsStore settings) : IDotEnvValues
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var lines = text.ReplaceLineEndings("\n").Split('\n');
-        for (var i = 0; i < lines.Length; i++)
+        var next = 0;
+        while (next < lines.Length)
         {
-            var line = lines[i].Trim();
+            var line = lines[next].Trim();
+            next++;
             if (line.Length == 0 || line[0] == '#')
             {
                 continue;
@@ -80,7 +82,7 @@ public sealed class DotEnvValues(IAppSettingsStore settings) : IDotEnvValues
 
             var name = line[..equals].Trim();
             var raw = line[(equals + 1)..].TrimStart();
-            var value = raw.StartsWith('"') ? DoubleQuotedValue(raw, lines, ref i) : UnquotedValue(raw);
+            var value = raw.StartsWith('"') ? DoubleQuotedValue(raw, lines, ref next) : UnquotedValue(raw);
 
             if (name.Length > 0 && !name.Any(char.IsWhiteSpace))
             {
@@ -91,15 +93,16 @@ public sealed class DotEnvValues(IAppSettingsStore settings) : IDotEnvValues
         return values;
     }
 
-    /// <summary>A double-quoted value, which may go on over several lines (<paramref name="i"/> moves to its last).</summary>
-    private static string DoubleQuotedValue(string raw, string[] lines, ref int i)
+    /// <summary>A double-quoted value, which may go on over several lines (<paramref name="next"/> moves past them).</summary>
+    private static string DoubleQuotedValue(string raw, string[] lines, ref int next)
     {
         var builder = new StringBuilder();
         var rest = raw[1..];
-        while (!AppendDoubleQuoted(rest, builder) && i + 1 < lines.Length)
+        while (!AppendDoubleQuoted(rest, builder) && next < lines.Length)
         {
             builder.Append('\n');
-            rest = lines[++i];
+            rest = lines[next];
+            next++;
         }
 
         return builder.ToString();
@@ -121,7 +124,8 @@ public sealed class DotEnvValues(IAppSettingsStore settings) : IDotEnvValues
     /// <summary>Appends a double-quoted value's text up to its closing quote; returns whether it was found.</summary>
     private static bool AppendDoubleQuoted(string text, StringBuilder builder)
     {
-        for (var i = 0; i < text.Length; i++)
+        var i = 0;
+        while (i < text.Length)
         {
             var c = text[i];
             if (c == '"')
@@ -144,6 +148,8 @@ public sealed class DotEnvValues(IAppSettingsStore settings) : IDotEnvValues
             {
                 builder.Append(c);
             }
+
+            i++;
         }
 
         return false;
