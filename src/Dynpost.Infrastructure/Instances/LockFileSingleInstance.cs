@@ -20,7 +20,7 @@ public sealed class LockFileSingleInstance(string lockFilePath) : ISingleInstanc
     private readonly CancellationTokenSource _stopped = new();
     private readonly string _pipeName = PipeName(lockFilePath);
     private FileStream? _lock;
-    private Task _listening = Task.CompletedTask;
+    private bool _listening;
 
     public bool TryClaim()
     {
@@ -55,25 +55,24 @@ public sealed class LockFileSingleInstance(string lockFilePath) : ISingleInstanc
             AllowSetForegroundWindow(AnyProcess);
         }
 
-        try
-        {
-            return AskToShowAsync().GetAwaiter().GetResult();
-        }
-        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException)
-        {
-            return false;
-        }
+        // Startup is synchronous (the window needs the main thread), and a synchronous pipe can't
+        // time out a read: ask on a thread of its own, left behind if the other end hangs.
+        var answered = false;
+        var asking = new Thread(() => Volatile.Write(ref answered, AskToShow())) { IsBackground = true };
+        asking.Start();
+        return asking.Join(AnswerTimeout * 2) && Volatile.Read(ref answered);
     }
 
     public void Listen(Action showRequested)
     {
         if (_lock is not null)
         {
-            _listening = Task.Run(() => ListenAsync(showRequested, _stopped.Token));
+            _listening = true;
+            _ = Task.Run(() => ListenAsync(showRequested, _stopped.Token));
         }
     }
 
-    /// <summary>Stops listening, then lets another process be the running instance.</summary>
+    /// <summary>Stops listening and, once that is done, lets another process be the running instance.</summary>
     public void Dispose()
     {
         if (_stopped.IsCancellationRequested)
@@ -82,23 +81,42 @@ public sealed class LockFileSingleInstance(string lockFilePath) : ISingleInstanc
         }
 
         _stopped.Cancel();
-        // The listener never throws. Don't let a stuck request keep the process from ending.
-        _listening.Wait(TimeSpan.FromSeconds(1));
+        if (!_listening)
+        {
+            Release();
+        }
+    }
+
+    private void Release()
+    {
         _lock?.Dispose();
         _lock = null;
     }
 
-    private async Task<bool> AskToShowAsync()
+    private bool AskToShow()
     {
-        await using var pipe = new NamedPipeClientStream(
-            ".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        using var timeout = new CancellationTokenSource(AnswerTimeout * 2);
-        await pipe.ConnectAsync(AnswerTimeout, timeout.Token);
-        // A connection alone proves nothing (it may be queued): the answer says the window shows.
-        return await pipe.ReadAsync(new byte[1], timeout.Token) == 1;
+        try
+        {
+            using var pipe = new NamedPipeClientStream(
+                ".", _pipeName, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
+            pipe.Connect(AnswerTimeout);
+            // A connection alone proves nothing (it may be queued): the answer says the window shows.
+            return pipe.ReadByte() == 1;
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private async Task ListenAsync(Action showRequested, CancellationToken cancellationToken)
+    {
+        await AnswerRequestsAsync(showRequested, cancellationToken);
+        // Only now that the pipe is closed, so the next instance's pipe never meets this one's.
+        Release();
+    }
+
+    private async Task AnswerRequestsAsync(Action showRequested, CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -108,6 +126,7 @@ public sealed class LockFileSingleInstance(string lockFilePath) : ISingleInstanc
                     _pipeName, PipeDirection.InOut, maxNumberOfServerInstances: 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await pipe.WaitForConnectionAsync(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 showRequested();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(AnswerTimeout * 2);

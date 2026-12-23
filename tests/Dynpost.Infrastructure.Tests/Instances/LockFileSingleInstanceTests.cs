@@ -59,6 +59,8 @@ public sealed class LockFileSingleInstanceTests : IDisposable
         _first.Dispose();
 
         Assert.False(_second.ShowRunning());
+        // The lock goes once the listener has stopped.
+        Assert.True(SpinWait.SpinUntil(_second.TryClaim, TimeSpan.FromSeconds(10)));
     }
 
     [Fact]
